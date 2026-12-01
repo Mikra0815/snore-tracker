@@ -1,0 +1,1244 @@
+<!DOCTYPE html>
+<html lang="de" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#000000" />
+  <title>Schnarch-Tracker – Nachtüberwachung</title>
+
+  <!-- Google Fonts: Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+
+  <!-- Tailwind CSS via CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
+          },
+          colors: {
+            oled: '#000000',
+            surface: '#0c0d12',
+            card: '#13151f',
+            borderSubtle: '#222638',
+          }
+        }
+      }
+    };
+  </script>
+
+  <!-- Chart.js via CDN -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+  <style>
+    /* OLED-optimierte Basisstile & Touch-Verbesserungen */
+    body {
+      background-color: #000000;
+      color: #e2e8f0;
+      -webkit-tap-highlight-color: transparent;
+      overscroll-behavior-y: none;
+    }
+
+    /* Custom Range Slider für mobile Bedienung */
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      background: #1e2235;
+      height: 8px;
+      border-radius: 9999px;
+      outline: none;
+    }
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      background: #818cf8;
+      cursor: pointer;
+      border: 2px solid #0c0d12;
+      box-shadow: 0 0 10px rgba(129, 140, 248, 0.4);
+    }
+
+    /* Custom Scrollbar für Event-Liste */
+    .custom-scroll::-webkit-scrollbar {
+      width: 6px;
+    }
+    .custom-scroll::-webkit-scrollbar-track {
+      background: #0c0d12;
+    }
+    .custom-scroll::-webkit-scrollbar-thumb {
+      background: #282d42;
+      border-radius: 9999px;
+    }
+
+    /* Dunkler Audio-Player */
+    audio {
+      filter: invert(90%) hue-rotate(180deg);
+      height: 36px;
+    }
+  </style>
+</head>
+<body class="font-sans antialiased min-h-screen bg-oled text-slate-200 pb-10">
+
+  <!-- ===================================================================== -->
+  <!-- OLED NACHTMODUS OVERLAY (Reines Schwarz für AMOLED-Displays)          -->
+  <!-- ===================================================================== -->
+  <div id="oledOverlay"
+       class="fixed inset-0 z-50 bg-black hidden flex-col items-center justify-between py-16 px-6 select-none cursor-pointer"
+       role="button"
+       tabindex="0"
+       aria-label="OLED-Nachtmodus beenden">
+    <div class="flex items-center gap-2 text-xs tracking-widest uppercase text-neutral-700">
+      <span id="oledRecDot" class="w-2.5 h-2.5 rounded-full bg-neutral-800 transition-colors"></span>
+      <span id="oledStatusText">Standby</span>
+    </div>
+
+    <div class="text-center">
+      <div id="oledClock" class="text-6xl font-light tracking-wider text-neutral-800 tabular-nums">00:00</div>
+      <div id="oledEventCounter" class="mt-3 text-sm text-neutral-800">0 Schnarch-Events</div>
+    </div>
+
+    <div class="text-xs text-neutral-800 tracking-wide">
+      Tippen zum Aufwecken
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- TOAST BENACHRICHTIGUNG (Kein alert/confirm)                           -->
+  <!-- ===================================================================== -->
+  <div id="toastContainer" class="fixed top-4 left-1/2 -translate-x-1/2 z-40 w-[92%] max-w-md pointer-events-none flex flex-col gap-2"></div>
+
+  <!-- ===================================================================== -->
+  <!-- HAUPTCONTAINER                                                        -->
+  <!-- ===================================================================== -->
+  <div class="max-w-2xl mx-auto px-4 pt-5 space-y-5">
+
+    <!-- Header -->
+    <header class="flex items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-2xl bg-indigo-500/15 border border-indigo-500/30 flex items-center justify-center text-indigo-400">
+          <!-- Mond / Audio Icon -->
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M21 12.79A9 9 0 1111.21 3 7 7 0 0021 12.79z" />
+          </svg>
+        </div>
+        <div>
+          <h1 class="text-lg font-bold tracking-tight text-slate-100 leading-tight">Schnarch-Tracker</h1>
+          <p class="text-xs text-slate-400">Nacht-Analyse &amp; Audio-Rekorder</p>
+        </div>
+      </div>
+
+      <!-- Status Badges -->
+      <div class="flex flex-col items-end gap-1.5">
+        <span id="wakeLockBadge" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium bg-slate-900 border border-slate-800 text-slate-400">
+          <span class="w-1.5 h-1.5 rounded-full bg-slate-600" id="wakeLockDot"></span>
+          <span id="wakeLockText">Wach-Modus aus</span>
+        </span>
+      </div>
+    </header>
+
+    <!-- Warnhinweis für unsicheren Kontext / Mikrofonfehler -->
+    <div id="errorBanner" class="hidden rounded-2xl bg-rose-950/60 border border-rose-500/40 p-4 text-sm text-rose-200 space-y-1">
+      <div class="font-semibold flex items-center gap-2 text-rose-300">
+        <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/>
+        </svg>
+        <span id="errorTitle">Hinweis</span>
+      </div>
+      <p id="errorMessage" class="text-xs leading-relaxed text-rose-200/90"></p>
+    </div>
+
+    <!-- =================================================================== -->
+    <!-- STEUERUNG & LIVE-PEGEL                                              -->
+    <!-- =================================================================== -->
+    <section class="rounded-3xl bg-card border border-borderSubtle p-5 space-y-5 shadow-lg">
+      <!-- Status-Zeile -->
+      <div class="flex items-center justify-between">
+        <div class="flex items-center gap-2">
+          <span id="liveIndicatorDot" class="w-2.5 h-2.5 rounded-full bg-slate-600"></span>
+          <span id="liveStatusLabel" class="text-sm font-medium text-slate-300">Bereit zur Überwachung</span>
+        </div>
+        <span id="snoreActiveBadge" class="hidden px-2.5 py-0.5 rounded-full text-xs font-semibold bg-rose-500/20 text-rose-400 border border-rose-500/40 animate-pulse">
+          Schnarchen erkannt!
+        </span>
+      </div>
+
+      <!-- Live Audio-Pegel Balken mit Schwellenwert-Linie -->
+      <div class="space-y-2">
+        <div class="flex justify-between items-baseline text-xs">
+          <span class="text-slate-400" id="meterModeLabel">Live-Intensität (80–500 Hz Filter)</span>
+          <span class="font-mono text-sm font-semibold text-slate-200">
+            <span id="liveLevelValue">0</span> <span class="text-slate-500 text-xs">/ 100</span>
+          </span>
+        </div>
+        <div class="relative h-5 w-full rounded-full bg-surface border border-borderSubtle overflow-hidden">
+          <!-- Pegel-Füllung -->
+          <div id="liveLevelBar"
+               class="h-full w-0 rounded-full bg-gradient-to-r from-indigo-500 via-amber-400 to-rose-500 transition-[width] duration-75">
+          </div>
+          <!-- Schwellenwert-Marker -->
+          <div id="thresholdMarker"
+               class="absolute top-0 bottom-0 w-0.5 bg-amber-300 shadow-[0_0_8px_rgba(252,211,77,0.9)] z-10"
+               style="left: 30%;">
+          </div>
+        </div>
+        <div class="flex justify-between text-[11px] text-slate-500">
+          <span>Leise (0)</span>
+          <span class="text-amber-300/90">Schwellenwert: <span id="thresholdBadgeVal">30</span></span>
+          <span>Laut (100)</span>
+        </div>
+      </div>
+
+      <!-- Haupt-Aktionsbuttons -->
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+        <button id="toggleMonitorBtn"
+                class="w-full py-4 px-5 rounded-2xl font-semibold text-base flex items-center justify-center gap-2.5 bg-indigo-600 hover:bg-indigo-500 active:scale-[0.98] text-white transition shadow-md shadow-indigo-950/50">
+          <svg id="monitorBtnIcon" class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4m-4-8a3 3 0 01-3-3V5a3 3 0 116 0v6a3 3 0 01-3 3z"/>
+          </svg>
+          <span id="monitorBtnText">Überwachung starten</span>
+        </button>
+
+        <div class="grid grid-cols-2 gap-3">
+          <button id="oledModeBtn"
+                  class="py-4 px-3 rounded-2xl font-medium text-sm flex items-center justify-center gap-2 bg-surface hover:bg-slate-900 active:scale-[0.98] text-slate-200 border border-borderSubtle transition">
+            <svg class="w-4 h-4 text-indigo-400 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z"/>
+            </svg>
+            <span>OLED-Nacht</span>
+          </button>
+
+          <button id="demoBtn"
+                  class="py-4 px-3 rounded-2xl font-medium text-sm flex items-center justify-center gap-2 bg-surface hover:bg-slate-900 active:scale-[0.98] text-slate-300 border border-borderSubtle transition">
+            <svg class="w-4 h-4 text-amber-400 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z"/>
+            </svg>
+            <span>Demo-Daten</span>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- KPI ZUSAMMENFASSUNG                                                 -->
+    <!-- =================================================================== -->
+    <section class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+      <div class="rounded-2xl bg-card border border-borderSubtle p-4">
+        <div class="text-[11px] uppercase tracking-wider text-slate-400">Überwachung</div>
+        <div id="kpiDuration" class="mt-1 text-xl font-bold text-slate-100 tabular-nums">00:00:00</div>
+      </div>
+      <div class="rounded-2xl bg-card border border-borderSubtle p-4">
+        <div class="text-[11px] uppercase tracking-wider text-slate-400">Schnarch-Events</div>
+        <div id="kpiCount" class="mt-1 text-xl font-bold text-rose-400 tabular-nums">0</div>
+      </div>
+      <div class="rounded-2xl bg-card border border-borderSubtle p-4">
+        <div class="text-[11px] uppercase tracking-wider text-slate-400">Gesamtdauer</div>
+        <div id="kpiSnoreTotal" class="mt-1 text-xl font-bold text-amber-300 tabular-nums">0 s</div>
+      </div>
+      <div class="rounded-2xl bg-card border border-borderSubtle p-4">
+        <div class="text-[11px] uppercase tracking-wider text-slate-400">Max. Intensität</div>
+        <div id="kpiMaxIntensity" class="mt-1 text-xl font-bold text-indigo-400 tabular-nums">0</div>
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- INTERAKTIVES DIAGRAMM (Zeit vs. Intensität)                         -->
+    <!-- =================================================================== -->
+    <section class="rounded-3xl bg-card border border-borderSubtle p-5 space-y-3">
+      <div class="flex items-center justify-between">
+        <div>
+          <h2 class="text-base font-semibold text-slate-100">Schnarch-Verlauf</h2>
+          <p class="text-xs text-slate-400">X-Achse: Uhrzeit &bull; Y-Achse: Intensität (0–100)</p>
+        </div>
+        <div class="flex items-center gap-3 text-[11px] text-slate-400">
+          <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-rose-500"></span>Schnarchen</span>
+          <span class="flex items-center gap-1"><span class="w-3 h-0.5 bg-amber-300"></span>Schwelle</span>
+        </div>
+      </div>
+      <div class="relative w-full h-60 sm:h-72">
+        <canvas id="snoreChart"></canvas>
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- EINSTELLUNGEN                                                       -->
+    <!-- =================================================================== -->
+    <section class="rounded-3xl bg-card border border-borderSubtle p-5 space-y-5">
+      <h2 class="text-base font-semibold text-slate-100">Erkennungs-Einstellungen</h2>
+
+      <!-- Schwellenwert -->
+      <div class="space-y-2">
+        <div class="flex justify-between text-sm">
+          <label for="thresholdSlider" class="text-slate-300 font-medium">Empfindlichkeit / Schwellenwert</label>
+          <span id="thresholdValText" class="font-mono text-amber-300 font-semibold">30</span>
+        </div>
+        <input id="thresholdSlider" type="range" min="5" max="95" step="1" value="30" class="w-full" />
+        <p class="text-xs text-slate-500">Niedrigerer Wert = empfindlicher. Teste den Balken oben vor dem Schlafen.</p>
+      </div>
+
+      <!-- Mindestdauer -->
+      <div class="space-y-2">
+        <div class="flex justify-between text-sm">
+          <label for="minDurationSlider" class="text-slate-300 font-medium">Mindestdauer für Schnarch-Event</label>
+          <span id="minDurationValText" class="font-mono text-indigo-300 font-semibold">1.5 s</span>
+        </div>
+        <input id="minDurationSlider" type="range" min="0.5" max="5.0" step="0.5" value="1.5" class="w-full" />
+        <p class="text-xs text-slate-500">Kürzere Geräusche (z. B. kurzes Rascheln) werden verworfen.</p>
+      </div>
+
+      <!-- Cooldown / Zusammenfassungs-Pause -->
+      <div class="space-y-2">
+        <div class="flex justify-between text-sm">
+          <label for="cooldownSlider" class="text-slate-300 font-medium">Zusammenfassungs-Pause (Cooldown)</label>
+          <span id="cooldownValText" class="font-mono text-indigo-300 font-semibold">3 s</span>
+        </div>
+        <input id="cooldownSlider" type="range" min="1" max="10" step="1" value="3" class="w-full" />
+        <p class="text-xs text-slate-500">Fasst aufeinanderfolgende Atemzüge zu einer einzigen Aufnahme zusammen.</p>
+      </div>
+
+      <!-- Toggles -->
+      <div class="space-y-3 pt-2 border-t border-borderSubtle">
+        <!-- Frequenzfilter Toggle -->
+        <label class="flex items-center justify-between gap-4 cursor-pointer py-1">
+          <div>
+            <div class="text-sm font-medium text-slate-200">Schnarch-Frequenzfilter (80–500 Hz)</div>
+            <div class="text-xs text-slate-400">Fokussiert auf tiefe Schnarchfrequenzen, blendet hohes Rauschen aus.</div>
+          </div>
+          <input id="freqFilterToggle" type="checkbox" checked class="sr-only peer" />
+          <div class="w-12 h-7 bg-slate-800 peer-focus:outline-none rounded-full peer peer-checked:bg-indigo-600 relative shrink-0 transition after:content-[''] after:absolute after:top-1 after:left-1 after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:after:translate-x-5"></div>
+        </label>
+
+        <!-- Auto-Download Toggle -->
+        <label class="flex items-center justify-between gap-4 cursor-pointer py-1">
+          <div>
+            <div class="text-sm font-medium text-slate-200">Auto-Download in Downloads-Ordner</div>
+            <div class="text-xs text-slate-400">Speichert jede Aufnahme automatisch. Hinweis: Chrome fragt ggf. nach Erlaubnis für mehrere Downloads.</div>
+          </div>
+          <input id="autoDownloadToggle" type="checkbox" class="sr-only peer" />
+          <div class="w-12 h-7 bg-slate-800 peer-focus:outline-none rounded-full peer peer-checked:bg-indigo-600 relative shrink-0 transition after:content-[''] after:absolute after:top-1 after:left-1 after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:after:translate-x-5"></div>
+        </label>
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- AUFNAHMEN & EVENT-LOG                                               -->
+    <!-- =================================================================== -->
+    <section class="rounded-3xl bg-card border border-borderSubtle p-5 space-y-4">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 class="text-base font-semibold text-slate-100">Erkannte Schnarch-Events</h2>
+          <p class="text-xs text-slate-400">Direkt anhören oder als Audiodatei sichern</p>
+        </div>
+        <div class="flex items-center gap-2">
+          <button id="exportCsvBtn"
+                  class="px-3 py-2 rounded-xl text-xs font-medium bg-surface hover:bg-slate-900 border border-borderSubtle text-slate-200 transition active:scale-95">
+            CSV-Export
+          </button>
+          <button id="clearEventsBtn"
+                  class="px-3 py-2 rounded-xl text-xs font-medium bg-surface hover:bg-rose-950/60 border border-borderSubtle hover:border-rose-500/40 text-slate-300 hover:text-rose-300 transition active:scale-95">
+            Zurücksetzen
+          </button>
+        </div>
+      </div>
+
+      <!-- Event Liste -->
+      <div id="eventList" class="space-y-3 max-h-[420px] overflow-y-auto custom-scroll pr-1">
+        <div id="emptyState" class="py-10 text-center text-sm text-slate-500 border border-dashed border-borderSubtle rounded-2xl">
+          Noch keine Schnarch-Events aufgezeichnet.<br />
+          <span class="text-xs text-slate-600">Starte die Überwachung oder teste die App über „Demo-Daten“.</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Footer Hinweis -->
+    <footer class="text-center text-[11px] text-slate-600 pb-4">
+      Alle Audio-Daten bleiben lokal auf deinem Gerät. Für den Nachtbetrieb empfehlen wir, das Smartphone ans Ladegerät anzuschließen und den OLED-Nachtmodus zu aktivieren.
+    </footer>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- JAVASCRIPT LOGIK                                                      -->
+  <!-- ===================================================================== -->
+  <script>
+    (() => {
+      // ---------------------------------------------------------------------
+      // 1. ZUSTAND (STATE) & KONFIGURATION
+      // ---------------------------------------------------------------------
+      const state = {
+        isMonitoring: false,
+        isSnoring: false,
+        sessionStartTime: null,
+        wakeLock: null,
+
+        // Einstellungen
+        threshold: 30,
+        minDurationSec: 1.5,
+        cooldownSec: 3,
+        useFreqFilter: true,
+        autoDownload: false,
+
+        // Audio-Objekte
+        mediaStream: null,
+        audioContext: null,
+        analyser: null,
+        mediaRecorder: null,
+        recordedChunks: [],
+        mimeType: '',
+        fileExtension: 'webm',
+
+        // Aktuelles Schnarch-Event
+        currentEventStart: null,
+        currentEventPeak: 0,
+        currentEventSum: 0,
+        currentEventSamples: 0,
+        cooldownTimer: null,
+
+        // Daten & Verlauf
+        events: [],
+        chartPoints: [], // { time: 'HH:MM:SS', value: number, isSnore: boolean }
+        maxIntensityOverall: 0,
+        rafId: null,
+        sampleIntervalId: null,
+        timerIntervalId: null,
+        latestIntensity: 0
+      };
+
+      // ---------------------------------------------------------------------
+      // 2. DOM-ELEMENTE
+      // ---------------------------------------------------------------------
+      const el = {
+        toggleMonitorBtn: document.getElementById('toggleMonitorBtn'),
+        monitorBtnText: document.getElementById('monitorBtnText'),
+        monitorBtnIcon: document.getElementById('monitorBtnIcon'),
+        oledModeBtn: document.getElementById('oledModeBtn'),
+        demoBtn: document.getElementById('demoBtn'),
+        oledOverlay: document.getElementById('oledOverlay'),
+        oledClock: document.getElementById('oledClock'),
+        oledRecDot: document.getElementById('oledRecDot'),
+        oledStatusText: document.getElementById('oledStatusText'),
+        oledEventCounter: document.getElementById('oledEventCounter'),
+
+        wakeLockBadge: document.getElementById('wakeLockBadge'),
+        wakeLockDot: document.getElementById('wakeLockDot'),
+        wakeLockText: document.getElementById('wakeLockText'),
+
+        errorBanner: document.getElementById('errorBanner'),
+        errorTitle: document.getElementById('errorTitle'),
+        errorMessage: document.getElementById('errorMessage'),
+        toastContainer: document.getElementById('toastContainer'),
+
+        liveIndicatorDot: document.getElementById('liveIndicatorDot'),
+        liveStatusLabel: document.getElementById('liveStatusLabel'),
+        snoreActiveBadge: document.getElementById('snoreActiveBadge'),
+        meterModeLabel: document.getElementById('meterModeLabel'),
+        liveLevelValue: document.getElementById('liveLevelValue'),
+        liveLevelBar: document.getElementById('liveLevelBar'),
+        thresholdMarker: document.getElementById('thresholdMarker'),
+        thresholdBadgeVal: document.getElementById('thresholdBadgeVal'),
+
+        kpiDuration: document.getElementById('kpiDuration'),
+        kpiCount: document.getElementById('kpiCount'),
+        kpiSnoreTotal: document.getElementById('kpiSnoreTotal'),
+        kpiMaxIntensity: document.getElementById('kpiMaxIntensity'),
+
+        thresholdSlider: document.getElementById('thresholdSlider'),
+        thresholdValText: document.getElementById('thresholdValText'),
+        minDurationSlider: document.getElementById('minDurationSlider'),
+        minDurationValText: document.getElementById('minDurationValText'),
+        cooldownSlider: document.getElementById('cooldownSlider'),
+        cooldownValText: document.getElementById('cooldownValText'),
+        freqFilterToggle: document.getElementById('freqFilterToggle'),
+        autoDownloadToggle: document.getElementById('autoDownloadToggle'),
+
+        eventList: document.getElementById('eventList'),
+        emptyState: document.getElementById('emptyState'),
+        exportCsvBtn: document.getElementById('exportCsvBtn'),
+        clearEventsBtn: document.getElementById('clearEventsBtn'),
+        snoreChartCanvas: document.getElementById('snoreChart')
+      };
+
+      // ---------------------------------------------------------------------
+      // 3. HILFSFUNKTIONEN (Formatierung, Toast, Fehler)
+      // ---------------------------------------------------------------------
+      function pad2(n) {
+        return String(n).padStart(2, '0');
+      }
+
+      function formatTimeHMS(date) {
+        return `${pad2(date.getHours())}:${pad2(date.getMinutes())}:${pad2(date.getSeconds())}`;
+      }
+
+      function formatDurationHMS(totalSeconds) {
+        const hrs = Math.floor(totalSeconds / 3600);
+        const mins = Math.floor((totalSeconds % 3600) / 60);
+        const secs = Math.floor(totalSeconds % 60);
+        return `${pad2(hrs)}:${pad2(mins)}:${pad2(secs)}`;
+      }
+
+      function formatFilenameTimestamp(date) {
+        const y = date.getFullYear();
+        const m = pad2(date.getMonth() + 1);
+        const d = pad2(date.getDate());
+        const H = pad2(date.getHours());
+        const M = pad2(date.getMinutes());
+        const S = pad2(date.getSeconds());
+        return `${y}-${m}-${d}_${H}-${M}-${S}`;
+      }
+
+      function showToast(message, type = 'info') {
+        const colors = {
+          info: 'bg-slate-900 border-indigo-500/40 text-slate-100',
+          success: 'bg-emerald-950/90 border-emerald-500/40 text-emerald-100',
+          warning: 'bg-amber-950/90 border-amber-500/40 text-amber-100',
+          error: 'bg-rose-950/90 border-rose-500/40 text-rose-100'
+        };
+        const toast = document.createElement('div');
+        toast.className = `px-4 py-3 rounded-2xl border text-xs font-medium shadow-xl backdrop-blur-md transition-all duration-300 ${colors[type] || colors.info}`;
+        toast.textContent = message;
+        el.toastContainer.appendChild(toast);
+        setTimeout(() => {
+          toast.style.opacity = '0';
+          toast.style.transform = 'translateY(-6px)';
+          setTimeout(() => toast.remove(), 300);
+        }, 3200);
+      }
+
+      function showErrorBanner(title, message) {
+        el.errorTitle.textContent = title;
+        el.errorMessage.textContent = message;
+        el.errorBanner.classList.remove('hidden');
+      }
+
+      function hideErrorBanner() {
+        el.errorBanner.classList.add('hidden');
+      }
+
+      // Prüfe sicheren Kontext (HTTPS oder localhost)
+      if (!window.isSecureContext && location.hostname !== 'localhost' && location.hostname !== '127.0.0.1') {
+        showErrorBanner(
+          'Unsichere Verbindung erkannt',
+          'Browser erlauben den Mikrofonzugriff aus Sicherheitsgründen nur über HTTPS oder localhost. Öffne diese Seite über eine HTTPS-URL, damit die Live-Überwachung funktioniert. Die Demo-Daten kannst du sofort testen.'
+        );
+      }
+
+      // ---------------------------------------------------------------------
+      // 4. CHART.JS INITIALISIERUNG
+      // ---------------------------------------------------------------------
+      const snoreChart = new Chart(el.snoreChartCanvas.getContext('2d'), {
+        type: 'line',
+        data: {
+          labels: [],
+          datasets: [
+            {
+              label: 'Intensität',
+              data: [],
+              borderColor: '#818cf8',
+              backgroundColor: 'rgba(129, 140, 248, 0.12)',
+              borderWidth: 2,
+              fill: true,
+              tension: 0.3,
+              pointRadius: (ctx) => {
+                const pt = state.chartPoints[ctx.dataIndex];
+                return pt && pt.isSnore ? 4 : 0;
+              },
+              pointBackgroundColor: (ctx) => {
+                const pt = state.chartPoints[ctx.dataIndex];
+                return pt && pt.isSnore ? '#f43f5e' : '#818cf8';
+              },
+              pointBorderColor: '#000000',
+              pointBorderWidth: 1,
+              segment: {
+                borderColor: (ctx) => {
+                  const v = Math.max(ctx.p0.parsed.y, ctx.p1.parsed.y);
+                  return v >= state.threshold ? '#f43f5e' : '#818cf8';
+                }
+              }
+            },
+            {
+              label: 'Schwellenwert',
+              data: [],
+              borderColor: 'rgba(252, 211, 77, 0.75)',
+              borderWidth: 1.5,
+              borderDash: [6, 6],
+              pointRadius: 0,
+              fill: false,
+              tension: 0
+            }
+          ]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          animation: { duration: 150 },
+          interaction: { mode: 'index', intersect: false },
+          plugins: {
+            legend: { display: false },
+            tooltip: {
+              backgroundColor: '#0c0d12',
+              titleColor: '#e2e8f0',
+              bodyColor: '#cbd5e1',
+              borderColor: '#222638',
+              borderWidth: 1,
+              padding: 10,
+              callbacks: {
+                label: (ctx) => {
+                  if (ctx.datasetIndex === 0) return `Intensität: ${ctx.parsed.y}`;
+                  return `Schwellenwert: ${ctx.parsed.y}`;
+                }
+              }
+            }
+          },
+          scales: {
+            x: {
+              ticks: { color: '#64748b', maxTicksLimit: 6, font: { size: 10 } },
+              grid: { color: 'rgba(34, 38, 56, 0.4)' }
+            },
+            y: {
+              min: 0,
+              max: 100,
+              ticks: { color: '#64748b', stepSize: 25, font: { size: 10 } },
+              grid: { color: 'rgba(34, 38, 56, 0.5)' }
+            }
+          }
+        }
+      });
+
+      function updateChart() {
+        const MAX_POINTS = 180; // Begrenzt die Punkte für flüssige Performance
+        if (state.chartPoints.length > MAX_POINTS) {
+          state.chartPoints = state.chartPoints.slice(-MAX_POINTS);
+        }
+        snoreChart.data.labels = state.chartPoints.map((p) => p.time);
+        snoreChart.data.datasets[0].data = state.chartPoints.map((p) => p.value);
+        snoreChart.data.datasets[1].data = state.chartPoints.map(() => state.threshold);
+        snoreChart.update('none');
+      }
+
+      // ---------------------------------------------------------------------
+      // 5. WAKE LOCK API (Bildschirm wach halten)
+      // ---------------------------------------------------------------------
+      async function requestWakeLock() {
+        if (!('wakeLock' in navigator)) {
+          updateWakeLockUI(false, 'Nicht unterstützt');
+          return;
+        }
+        try {
+          state.wakeLock = await navigator.wakeLock.request('screen');
+          updateWakeLockUI(true, 'Wach-Modus aktiv');
+          state.wakeLock.addEventListener('release', () => {
+            if (!state.isMonitoring) {
+              updateWakeLockUI(false, 'Wach-Modus aus');
+            }
+          });
+        } catch (err) {
+          updateWakeLockUI(false, 'Wach-Modus blockiert');
+        }
+      }
+
+      async function releaseWakeLock() {
+        if (state.wakeLock) {
+          try {
+            await state.wakeLock.release();
+          } catch (_) {}
+          state.wakeLock = null;
+        }
+        updateWakeLockUI(false, 'Wach-Modus aus');
+      }
+
+      function updateWakeLockUI(active, label) {
+        el.wakeLockText.textContent = label;
+        if (active) {
+          el.wakeLockBadge.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium bg-emerald-950/60 border border-emerald-500/40 text-emerald-300';
+          el.wakeLockDot.className = 'w-1.5 h-1.5 rounded-full bg-emerald-400';
+        } else {
+          el.wakeLockBadge.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium bg-slate-900 border border-slate-800 text-slate-400';
+          el.wakeLockDot.className = 'w-1.5 h-1.5 rounded-full bg-slate-600';
+        }
+      }
+
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible' && state.isMonitoring) {
+          requestWakeLock();
+        }
+      });
+
+      // ---------------------------------------------------------------------
+      // 6. AUDIO-ANALYSE & SCHNARCH-ERKENNUNG (Web Audio API + MediaRecorder)
+      // ---------------------------------------------------------------------
+      function detectSupportedMimeType() {
+        const candidates = [
+          { mime: 'audio/webm;codecs=opus', ext: 'webm' },
+          { mime: 'audio/webm', ext: 'webm' },
+          { mime: 'audio/mp4', ext: 'mp4' }
+        ];
+        if (typeof MediaRecorder === 'undefined') return { mime: '', ext: 'webm' };
+        for (const c of candidates) {
+          if (MediaRecorder.isTypeSupported(c.mime)) {
+            return c;
+          }
+        }
+        return { mime: '', ext: 'webm' };
+      }
+
+      async function startMonitoring() {
+        hideErrorBanner();
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          showErrorBanner(
+            'Mikrofon nicht verfügbar',
+            'Dein Browser unterstützt getUserMedia nicht oder die Seite wird nicht über HTTPS ausgeführt.'
+          );
+          return;
+        }
+
+        try {
+          state.mediaStream = await navigator.mediaDevices.getUserMedia({
+            audio: {
+              echoCancellation: false,
+              noiseSuppression: false,
+              autoGainControl: false
+            }
+          });
+        } catch (err) {
+          const msg = err.name === 'NotAllowedError'
+            ? 'Der Mikrofonzugriff wurde verweigert. Bitte erlaube das Mikrofon in den Browser-Einstellungen für diese Seite.'
+            : `Mikrofon konnte nicht gestartet werden: ${err.message}`;
+          showErrorBanner('Mikrofon-Fehler', msg);
+          return;
+        }
+
+        // AudioContext & AnalyserNode
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        state.audioContext = new AudioCtx();
+        const source = state.audioContext.createMediaStreamSource(state.mediaStream);
+        state.analyser = state.audioContext.createAnalyser();
+        state.analyser.fftSize = 2048;
+        state.analyser.smoothingTimeConstant = 0.6;
+        source.connect(state.analyser);
+
+        const formatInfo = detectSupportedMimeType();
+        state.mimeType = formatInfo.mime;
+        state.fileExtension = formatInfo.ext;
+
+        state.isMonitoring = true;
+        state.sessionStartTime = Date.now();
+        await requestWakeLock();
+        updateMonitoringUI(true);
+        showToast('Nachtüberwachung gestartet', 'success');
+
+        // Starte Live-Analyse-Loop
+        analyzeLoop();
+
+        // Speichere alle 2 Sekunden einen Datenpunkt fürs Diagramm
+        state.sampleIntervalId = setInterval(() => {
+          if (!state.isMonitoring) return;
+          const now = new Date();
+          const val = Math.round(state.latestIntensity);
+          state.chartPoints.push({
+            time: formatTimeHMS(now),
+            value: val,
+            isSnore: val >= state.threshold
+          });
+          if (val > state.maxIntensityOverall) {
+            state.maxIntensityOverall = val;
+            el.kpiMaxIntensity.textContent = val;
+          }
+          updateChart();
+        }, 2000);
+
+        // Aktualisiere Überwachungsdauer jede Sekunde
+        state.timerIntervalId = setInterval(() => {
+          if (!state.isMonitoring || !state.sessionStartTime) return;
+          const elapsedSec = Math.floor((Date.now() - state.sessionStartTime) / 1000);
+          el.kpiDuration.textContent = formatDurationHMS(elapsedSec);
+        }, 1000);
+      }
+
+      function stopMonitoring() {
+        state.isMonitoring = false;
+        if (state.rafId) cancelAnimationFrame(state.rafId);
+        if (state.sampleIntervalId) clearInterval(state.sampleIntervalId);
+        if (state.timerIntervalId) clearInterval(state.timerIntervalId);
+        if (state.cooldownTimer) clearTimeout(state.cooldownTimer);
+
+        if (state.isSnoring) {
+          finishSnoreEvent();
+        }
+
+        if (state.mediaStream) {
+          state.mediaStream.getTracks().forEach((t) => t.stop());
+          state.mediaStream = null;
+        }
+        if (state.audioContext) {
+          state.audioContext.close().catch(() => {});
+          state.audioContext = null;
+        }
+
+        releaseWakeLock();
+        updateMonitoringUI(false);
+        el.liveLevelBar.style.width = '0%';
+        el.liveLevelValue.textContent = '0';
+        showToast('Überwachung beendet', 'info');
+      }
+
+      function analyzeLoop() {
+        if (!state.isMonitoring || !state.analyser) return;
+
+        const bufferLength = state.analyser.frequencyBinCount;
+        const freqData = new Uint8Array(bufferLength);
+        state.analyser.getByteFrequencyData(freqData);
+
+        let intensity = 0;
+
+        if (state.useFreqFilter && state.audioContext) {
+          // Schnarch-Frequenzband: ca. 80 Hz – 500 Hz
+          const sampleRate = state.audioContext.sampleRate;
+          const binHz = sampleRate / state.analyser.fftSize;
+          const startBin = Math.max(1, Math.floor(80 / binHz));
+          const endBin = Math.min(bufferLength - 1, Math.ceil(500 / binHz));
+
+          let sum = 0;
+          let count = 0;
+          for (let i = startBin; i <= endBin; i++) {
+            sum += freqData[i];
+            count++;
+          }
+          const avg = count > 0 ? sum / count : 0;
+          intensity = Math.min(100, (avg / 255) * 145);
+        } else {
+          // Gesamtes Frequenzspektrum
+          let sum = 0;
+          for (let i = 0; i < bufferLength; i++) {
+            sum += freqData[i];
+          }
+          const avg = sum / bufferLength;
+          intensity = Math.min(100, (avg / 255) * 180);
+        }
+
+        state.latestIntensity = intensity;
+        const rounded = Math.round(intensity);
+        el.liveLevelValue.textContent = rounded;
+        el.liveLevelBar.style.width = `${rounded}%`;
+
+        // Schwellenwert-Prüfung
+        if (intensity >= state.threshold) {
+          if (!state.isSnoring) {
+            beginSnoreEvent(intensity);
+          } else {
+            // Laufendes Event aktualisieren & Cooldown zurücksetzen
+            state.currentEventPeak = Math.max(state.currentEventPeak, intensity);
+            state.currentEventSum += intensity;
+            state.currentEventSamples++;
+            if (state.cooldownTimer) {
+              clearTimeout(state.cooldownTimer);
+              state.cooldownTimer = null;
+            }
+          }
+        } else if (state.isSnoring && !state.cooldownTimer) {
+          // Pegel unter Schwelle -> Cooldown starten
+          state.cooldownTimer = setTimeout(() => {
+            finishSnoreEvent();
+          }, state.cooldownSec * 1000);
+        }
+
+        state.rafId = requestAnimationFrame(analyzeLoop);
+      }
+
+      function beginSnoreEvent(initialIntensity) {
+        state.isSnoring = true;
+        state.currentEventStart = new Date();
+        state.currentEventPeak = initialIntensity;
+        state.currentEventSum = initialIntensity;
+        state.currentEventSamples = 1;
+        state.recordedChunks = [];
+
+        el.snoreActiveBadge.classList.remove('hidden');
+
+        // MediaRecorder starten
+        try {
+          const options = state.mimeType ? { mimeType: state.mimeType } : undefined;
+          state.mediaRecorder = new MediaRecorder(state.mediaStream, options);
+          state.mediaRecorder.ondataavailable = (e) => {
+            if (e.data && e.data.size > 0) {
+              state.recordedChunks.push(e.data);
+            }
+          };
+          state.mediaRecorder.start(250);
+        } catch (err) {
+          console.error('MediaRecorder Fehler:', err);
+        }
+      }
+
+      function finishSnoreEvent() {
+        if (!state.isSnoring) return;
+        state.isSnoring = false;
+        if (state.cooldownTimer) {
+          clearTimeout(state.cooldownTimer);
+          state.cooldownTimer = null;
+        }
+        el.snoreActiveBadge.classList.add('hidden');
+
+        const startDate = state.currentEventStart || new Date();
+        const rawDurationSec = (Date.now() - startDate.getTime()) / 1000;
+        // Cooldown-Zeit abziehen, aber mindestens 0.5s lassen
+        const effectiveDuration = Math.max(0.5, rawDurationSec - state.cooldownSec * 0.5);
+        const peak = Math.round(state.currentEventPeak);
+        const avg = Math.round(state.currentEventSum / Math.max(1, state.currentEventSamples));
+
+        const finalizeRecorder = () => {
+          if (effectiveDuration < state.minDurationSec) {
+            // Zu kurz -> verwerfen
+            state.recordedChunks = [];
+            return;
+          }
+
+          const blob = new Blob(state.recordedChunks, { type: state.mimeType || 'audio/webm' });
+          const audioUrl = URL.createObjectURL(blob);
+          const filename = `schnarchen_${formatFilenameTimestamp(startDate)}.${state.fileExtension}`;
+
+          const eventObj = {
+            id: Date.now() + Math.random(),
+            startDate,
+            timeStr: formatTimeHMS(startDate),
+            durationSec: Number(effectiveDuration.toFixed(1)),
+            peak,
+            avg,
+            audioUrl,
+            filename
+          };
+
+          addSnoreEvent(eventObj);
+
+          if (state.autoDownload) {
+            triggerDownload(audioUrl, filename);
+          }
+        };
+
+        if (state.mediaRecorder && state.mediaRecorder.state !== 'inactive') {
+          state.mediaRecorder.onstop = finalizeRecorder;
+          state.mediaRecorder.stop();
+        } else {
+          finalizeRecorder();
+        }
+      }
+
+      // ---------------------------------------------------------------------
+      // 7. EVENT-LISTE, KPIs & DOWNLOADS
+      // ---------------------------------------------------------------------
+      function addSnoreEvent(eventObj) {
+        state.events.unshift(eventObj);
+        if (eventObj.peak > state.maxIntensityOverall) {
+          state.maxIntensityOverall = eventObj.peak;
+        }
+        updateKPIs();
+        renderEventList();
+      }
+
+      function deleteSnoreEvent(id) {
+        const idx = state.events.findIndex((e) => e.id === id);
+        if (idx !== -1) {
+          URL.revokeObjectURL(state.events[idx].audioUrl);
+          state.events.splice(idx, 1);
+          updateKPIs();
+          renderEventList();
+        }
+      }
+
+      function updateKPIs() {
+        const count = state.events.length;
+        const totalSnoreSec = state.events.reduce((acc, e) => acc + e.durationSec, 0);
+        el.kpiCount.textContent = count;
+        el.kpiSnoreTotal.textContent = totalSnoreSec >= 60
+          ? `${(totalSnoreSec / 60).toFixed(1)} min`
+          : `${totalSnoreSec.toFixed(1)} s`;
+        el.kpiMaxIntensity.textContent = state.maxIntensityOverall;
+        el.oledEventCounter.textContent = `${count} Schnarch-Event${count === 1 ? '' : 's'}`;
+      }
+
+      function renderEventList() {
+        el.eventList.innerHTML = '';
+        if (state.events.length === 0) {
+          el.eventList.appendChild(el.emptyState);
+          return;
+        }
+
+        state.events.forEach((ev) => {
+          const card = document.createElement('div');
+          card.className = 'rounded-2xl bg-surface border border-borderSubtle p-4 space-y-3';
+          card.innerHTML = `
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2.5">
+                <span class="w-2.5 h-2.5 rounded-full bg-rose-500"></span>
+                <span class="font-mono text-sm font-semibold text-slate-100">${ev.timeStr}</span>
+                <span class="px-2 py-0.5 rounded-lg bg-card border border-borderSubtle text-xs text-amber-300 font-medium">${ev.durationSec} s</span>
+              </div>
+              <div class="text-xs text-slate-400">
+                Max: <span class="text-rose-400 font-semibold">${ev.peak}</span> &bull; Ø ${ev.avg}
+              </div>
+            </div>
+            <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+              <audio controls src="${ev.audioUrl}" class="w-full flex-1 rounded-xl"></audio>
+              <div class="flex items-center gap-2 shrink-0">
+                <button data-download="${ev.id}"
+                        class="flex-1 sm:flex-none px-3.5 py-2.5 rounded-xl bg-indigo-600/20 hover:bg-indigo-600/35 border border-indigo-500/40 text-indigo-300 text-xs font-medium flex items-center justify-center gap-1.5 transition active:scale-95">
+                  <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/>
+                  </svg>
+                  <span>Download</span>
+                </button>
+                <button data-delete="${ev.id}"
+                        aria-label="Event löschen"
+                        class="p-2.5 rounded-xl bg-card hover:bg-rose-950/60 border border-borderSubtle hover:border-rose-500/40 text-slate-400 hover:text-rose-400 transition active:scale-95">
+                  <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/>
+                  </svg>
+                </button>
+              </div>
+            </div>
+          `;
+
+          card.querySelector(`[data-download="${ev.id}"]`).addEventListener('click', () => {
+            triggerDownload(ev.audioUrl, ev.filename);
+            showToast(`Gespeichert: ${ev.filename}`, 'success');
+          });
+
+          card.querySelector(`[data-delete="${ev.id}"]`).addEventListener('click', () => {
+            deleteSnoreEvent(ev.id);
+          });
+
+          el.eventList.appendChild(card);
+        });
+      }
+
+      function triggerDownload(url, filename) {
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+      }
+
+      function exportCsv() {
+        if (state.events.length === 0) {
+          showToast('Keine Events zum Exportieren vorhanden.', 'warning');
+          return;
+        }
+        const header = 'Startzeit;Dauer_Sekunden;Max_Intensitaet;Durchschnitt_Intensitaet;Dateiname\n';
+        const rows = state.events
+          .slice()
+          .reverse()
+          .map((e) => `${e.timeStr};${e.durationSec};${e.peak};${e.avg};${e.filename}`)
+          .join('\n');
+        const blob = new Blob([header + rows], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        triggerDownload(url, 'schnarch_log.csv');
+        setTimeout(() => URL.revokeObjectURL(url), 5000);
+        showToast('CSV-Log heruntergeladen (schnarch_log.csv)', 'success');
+      }
+
+      // ---------------------------------------------------------------------
+      // 8. DEMO-MODUS (Synthetisches WAV-Audio + Beispiel-Verlauf)
+      // ---------------------------------------------------------------------
+      function createDemoSnoreWavBlob(durationSec = 2.0) {
+        const sampleRate = 16000;
+        const numSamples = Math.floor(sampleRate * durationSec);
+        const buffer = new ArrayBuffer(44 + numSamples * 2);
+        const view = new DataView(buffer);
+
+        const writeStr = (offset, str) => {
+          for (let i = 0; i < str.length; i++) view.setUint8(offset + i, str.charCodeAt(i));
+        };
+
+        writeStr(0, 'RIFF');
+        view.setUint32(4, 36 + numSamples * 2, true);
+        writeStr(8, 'WAVE');
+        writeStr(12, 'fmt ');
+        view.setUint32(16, 16, true);
+        view.setUint16(20, 1, true); // PCM
+        view.setUint16(22, 1, true); // Mono
+        view.setUint32(24, sampleRate, true);
+        view.setUint32(28, sampleRate * 2, true);
+        view.setUint16(32, 2, true);
+        view.setUint16(34, 16, true);
+        writeStr(36, 'data');
+        view.setUint32(40, numSamples * 2, true);
+
+        // Tiefes, moduliertes Brummen (ähnlich Schnarch-Frequenz 110-220 Hz)
+        for (let i = 0; i < numSamples; i++) {
+          const t = i / sampleRate;
+          const env = Math.sin(Math.PI * (t / durationSec));
+          const rumble = Math.sin(2 * Math.PI * 115 * t) * 0.5 +
+                         Math.sin(2 * Math.PI * 230 * t) * 0.25 +
+                         (Math.random() * 2 - 1) * 0.15;
+          const sample = Math.max(-1, Math.min(1, rumble * env * 0.6));
+          view.setInt16(44 + i * 2, sample * 0x7fff, true);
+        }
+
+        return new Blob([buffer], { type: 'audio/wav' });
+      }
+
+      function loadDemoData() {
+        // Alte Demo-URLs freigeben
+        state.events.forEach((e) => URL.revokeObjectURL(e.audioUrl));
+        state.events = [];
+        state.chartPoints = [];
+        state.maxIntensityOverall = 0;
+
+        const baseTime = new Date();
+        baseTime.setHours(1, 15, 0, 0);
+
+        const snoreIndices = [12, 13, 14, 28, 29, 30, 31, 46, 47, 54, 55, 56];
+
+        for (let i = 0; i < 65; i++) {
+          const ptDate = new Date(baseTime.getTime() + i * 3 * 60 * 1000); // alle 3 Min
+          const isSnore = snoreIndices.includes(i);
+          const value = isSnore
+            ? Math.floor(45 + Math.random() * 42)
+            : Math.floor(6 + Math.random() * 14);
+
+          if (value > state.maxIntensityOverall) state.maxIntensityOverall = value;
+          state.chartPoints.push({
+            time: formatTimeHMS(ptDate),
+            value,
+            isSnore
+          });
+        }
+
+        const demoEventsConfig = [
+          { offsetMin: 36, duration: 4.2, peak: 72, avg: 54 },
+          { offsetMin: 84, duration: 8.5, peak: 86, avg: 63 },
+          { offsetMin: 138, duration: 3.1, peak: 58, avg: 44 },
+          { offsetMin: 162, duration: 6.4, peak: 79, avg: 61 }
+        ];
+
+        demoEventsConfig.forEach((cfg) => {
+          const d = new Date(baseTime.getTime() + cfg.offsetMin * 60 * 1000);
+          const wavBlob = createDemoSnoreWavBlob(2.2);
+          const url = URL.createObjectURL(wavBlob);
+          state.events.unshift({
+            id: Date.now() + Math.random(),
+            startDate: d,
+            timeStr: formatTimeHMS(d),
+            durationSec: cfg.duration,
+            peak: cfg.peak,
+            avg: cfg.avg,
+            audioUrl: url,
+            filename: `schnarchen_${formatFilenameTimestamp(d)}.wav`
+          });
+        });
+
+        el.kpiDuration.textContent = '03:15:00';
+        updateKPIs();
+        updateChart();
+        renderEventList();
+        showToast('Demo-Daten geladen (inkl. Test-Audio)', 'info');
+      }
+
+      // ---------------------------------------------------------------------
+      // 9. UI-UPDATES & EVENT LISTENER
+      // ---------------------------------------------------------------------
+      function updateMonitoringUI(active) {
+        if (active) {
+          el.toggleMonitorBtn.className = 'w-full py-4 px-5 rounded-2xl font-semibold text-base flex items-center justify-center gap-2.5 bg-rose-600 hover:bg-rose-500 active:scale-[0.98] text-white transition shadow-md shadow-rose-950/50';
+          el.monitorBtnText.textContent = 'Überwachung stoppen';
+          el.liveIndicatorDot.className = 'w-2.5 h-2.5 rounded-full bg-rose-500 animate-pulse';
+          el.liveStatusLabel.textContent = 'Überwachung aktiv...';
+          el.oledRecDot.className = 'w-2.5 h-2.5 rounded-full bg-rose-900 animate-pulse';
+          el.oledStatusText.textContent = 'Überwachung aktiv';
+        } else {
+          el.toggleMonitorBtn.className = 'w-full py-4 px-5 rounded-2xl font-semibold text-base flex items-center justify-center gap-2.5 bg-indigo-600 hover:bg-indigo-500 active:scale-[0.98] text-white transition shadow-md shadow-indigo-950/50';
+          el.monitorBtnText.textContent = 'Überwachung starten';
+          el.liveIndicatorDot.className = 'w-2.5 h-2.5 rounded-full bg-slate-600';
+          el.liveStatusLabel.textContent = 'Bereit zur Überwachung';
+          el.oledRecDot.className = 'w-2.5 h-2.5 rounded-full bg-neutral-800';
+          el.oledStatusText.textContent = 'Standby';
+        }
+      }
+
+      el.toggleMonitorBtn.addEventListener('click', () => {
+        if (state.isMonitoring) {
+          stopMonitoring();
+        } else {
+          startMonitoring();
+        }
+      });
+
+      // OLED-Nachtmodus
+      function updateOledClock() {
+        const now = new Date();
+        el.oledClock.textContent = `${pad2(now.getHours())}:${pad2(now.getMinutes())}`;
+      }
+      setInterval(updateOledClock, 1000);
+      updateOledClock();
+
+      el.oledModeBtn.addEventListener('click', () => {
+        el.oledOverlay.classList.remove('hidden');
+        el.oledOverlay.classList.add('flex');
+      });
+
+      el.oledOverlay.addEventListener('click', () => {
+        el.oledOverlay.classList.add('hidden');
+        el.oledOverlay.classList.remove('flex');
+      });
+
+      // Demo-Daten
+      el.demoBtn.addEventListener('click', loadDemoData);
+
+      // Einstellungen
+      el.thresholdSlider.addEventListener('input', (e) => {
+        state.threshold = Number(e.target.value);
+        el.thresholdValText.textContent = state.threshold;
+        el.thresholdBadgeVal.textContent = state.threshold;
+        el.thresholdMarker.style.left = `${state.threshold}%`;
+        updateChart();
+      });
+
+      el.minDurationSlider.addEventListener('input', (e) => {
+        state.minDurationSec = Number(e.target.value);
+        el.minDurationValText.textContent = `${state.minDurationSec.toFixed(1)} s`;
+      });
+
+      el.cooldownSlider.addEventListener('input', (e) => {
+        state.cooldownSec = Number(e.target.value);
+        el.cooldownValText.textContent = `${state.cooldownSec} s`;
+      });
+
+      el.freqFilterToggle.addEventListener('change', (e) => {
+        state.useFreqFilter = e.target.checked;
+        el.meterModeLabel.textContent = state.useFreqFilter
+          ? 'Live-Intensität (80–500 Hz Filter)'
+          : 'Live-Intensität (Gesamt-Spektrum)';
+      });
+
+      el.autoDownloadToggle.addEventListener('change', (e) => {
+        state.autoDownload = e.target.checked;
+        if (state.autoDownload) {
+          showToast('Auto-Download aktiviert. Bitte erlaube ggf. mehrere Downloads im Browser.', 'warning');
+        }
+      });
+
+      // Export & Reset
+      el.exportCsvBtn.addEventListener('click', exportCsv);
+      el.clearEventsBtn.addEventListener('click', () => {
+        state.events.forEach((e) => URL.revokeObjectURL(e.audioUrl));
+        state.events = [];
+        state.chartPoints = [];
+        state.maxIntensityOverall = 0;
+        if (!state.isMonitoring) {
+          el.kpiDuration.textContent = '00:00:00';
+        }
+        updateKPIs();
+        updateChart();
+        renderEventList();
+        showToast('Verlauf und Aufnahmen zurückgesetzt', 'info');
+      });
+    })();
+  </script>
+</body>
+</html>
