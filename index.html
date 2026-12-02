@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <meta name="theme-color" content="#000000" />
-  <title>Schnarch-Tracker – Nachtüberwachung</title>
+  <meta name="theme-color" content="#090d16" />
+  <title>Schnarch-Tracker – AMOLED Nachtüberwachung</title>
 
   <!-- Google Fonts: Inter -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -22,33 +22,29 @@
             sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
           },
           colors: {
-            oled: '#000000',
-            surface: '#0c0d12',
-            card: '#13151f',
-            borderSubtle: '#222638',
+            night: '#090d16',
+            card: '#111827',
+            surface: '#0d1320',
+            borderSubtle: '#1f2937',
           }
         }
       }
     };
   </script>
 
-  <!-- Chart.js via CDN -->
-  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-
   <style>
-    /* OLED-optimierte Basisstile & Touch-Verbesserungen */
     body {
-      background-color: #000000;
-      color: #e2e8f0;
+      background-color: #090d16;
+      color: #e5e7eb;
       -webkit-tap-highlight-color: transparent;
       overscroll-behavior-y: none;
     }
 
-    /* Custom Range Slider für mobile Bedienung */
+    /* Touch-optimierte Range Slider */
     input[type="range"] {
       -webkit-appearance: none;
       appearance: none;
-      background: #1e2235;
+      background: #1f2937;
       height: 8px;
       border-radius: 9999px;
       outline: none;
@@ -61,19 +57,19 @@
       border-radius: 50%;
       background: #818cf8;
       cursor: pointer;
-      border: 2px solid #0c0d12;
-      box-shadow: 0 0 10px rgba(129, 140, 248, 0.4);
+      border: 2px solid #090d16;
+      box-shadow: 0 0 10px rgba(129, 140, 248, 0.45);
     }
 
-    /* Custom Scrollbar für Event-Liste */
+    /* Dezente Scrollbar */
     .custom-scroll::-webkit-scrollbar {
       width: 6px;
     }
     .custom-scroll::-webkit-scrollbar-track {
-      background: #0c0d12;
+      background: #090d16;
     }
     .custom-scroll::-webkit-scrollbar-thumb {
-      background: #282d42;
+      background: #374151;
       border-radius: 9999px;
     }
 
@@ -82,35 +78,66 @@
       filter: invert(90%) hue-rotate(180deg);
       height: 36px;
     }
+
+    /* Pinch-to-Zoom Canvas */
+    #snoreCanvas {
+      touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
+    }
   </style>
 </head>
-<body class="font-sans antialiased min-h-screen bg-oled text-slate-200 pb-10">
+<body class="font-sans antialiased min-h-screen bg-night text-slate-200 pb-12">
 
   <!-- ===================================================================== -->
-  <!-- OLED NACHTMODUS OVERLAY (Reines Schwarz für AMOLED-Displays)          -->
+  <!-- OLED NACHTMODUS OVERLAY (Reines Schwarz + Burn-in-Schutz)             -->
   <!-- ===================================================================== -->
   <div id="oledOverlay"
-       class="fixed inset-0 z-50 bg-black hidden flex-col items-center justify-between py-16 px-6 select-none cursor-pointer"
-       role="button"
-       tabindex="0"
-       aria-label="OLED-Nachtmodus beenden">
-    <div class="flex items-center gap-2 text-xs tracking-widest uppercase text-neutral-700">
-      <span id="oledRecDot" class="w-2.5 h-2.5 rounded-full bg-neutral-800 transition-colors"></span>
-      <span id="oledStatusText">Standby</span>
+       class="fixed inset-0 z-50 bg-black hidden flex-col items-center justify-between py-12 px-6 select-none">
+    <div class="text-[11px] text-neutral-800 tracking-wide">
+      Doppeltippen oder Button unten zum Beenden
     </div>
 
-    <div class="text-center">
+    <!-- Beweglicher Block gegen AMOLED Burn-in -->
+    <div id="oledMovableBlock" class="text-center transition-transform duration-1000 ease-in-out">
+      <div class="inline-flex items-center gap-2 text-xs tracking-widest uppercase text-neutral-700 mb-2">
+        <span id="oledRecDot" class="w-2.5 h-2.5 rounded-full bg-neutral-800"></span>
+        <span id="oledStatusText">Standby</span>
+      </div>
       <div id="oledClock" class="text-6xl font-light tracking-wider text-neutral-800 tabular-nums">00:00</div>
-      <div id="oledEventCounter" class="mt-3 text-sm text-neutral-800">0 Schnarch-Events</div>
+      <div id="oledEventCounter" class="mt-2 text-sm text-neutral-800">0 Schnarch-Events</div>
     </div>
 
-    <div class="text-xs text-neutral-800 tracking-wide">
-      Tippen zum Aufwecken
+    <button id="oledExitBtn"
+            class="px-5 py-3 rounded-2xl border border-neutral-900 text-xs text-neutral-700 hover:text-neutral-400 active:scale-95 transition">
+      Nachtmodus beenden
+    </button>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- BESTÄTIGUNGS-MODAL (Ersatz für confirm())                             -->
+  <!-- ===================================================================== -->
+  <div id="confirmModal" class="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm hidden items-center justify-center p-4">
+    <div class="w-full max-w-sm rounded-3xl bg-card border border-borderSubtle p-6 space-y-4 shadow-2xl">
+      <h3 class="text-base font-semibold text-slate-100">Messung zurücksetzen?</h3>
+      <p class="text-sm text-slate-400 leading-relaxed">
+        Alle aktuell aufgezeichneten Schnarch-Events, Audiodateien und der Diagramm-Verlauf werden unwiderruflich aus dem Arbeitsspeicher gelöscht.
+      </p>
+      <div class="grid grid-cols-2 gap-3 pt-2">
+        <button id="confirmCancelBtn"
+                class="py-3 px-4 rounded-2xl text-sm font-medium bg-surface hover:bg-slate-800 border border-borderSubtle text-slate-300 transition active:scale-95">
+          Abbrechen
+        </button>
+        <button id="confirmOkBtn"
+                class="py-3 px-4 rounded-2xl text-sm font-semibold bg-rose-600 hover:bg-rose-500 text-white transition active:scale-95">
+          Alles löschen
+        </button>
+      </div>
     </div>
   </div>
 
   <!-- ===================================================================== -->
-  <!-- TOAST BENACHRICHTIGUNG (Kein alert/confirm)                           -->
+  <!-- TOAST BENACHRICHTIGUNGEN                                              -->
   <!-- ===================================================================== -->
   <div id="toastContainer" class="fixed top-4 left-1/2 -translate-x-1/2 z-40 w-[92%] max-w-md pointer-events-none flex flex-col gap-2"></div>
 
@@ -122,28 +149,24 @@
     <!-- Header -->
     <header class="flex items-center justify-between gap-3">
       <div class="flex items-center gap-3">
-        <div class="w-10 h-10 rounded-2xl bg-indigo-500/15 border border-indigo-500/30 flex items-center justify-center text-indigo-400">
-          <!-- Mond / Audio Icon -->
+        <div class="w-11 h-11 rounded-2xl bg-indigo-500/15 border border-indigo-500/30 flex items-center justify-center text-indigo-400">
           <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" d="M21 12.79A9 9 0 1111.21 3 7 7 0 0021 12.79z" />
           </svg>
         </div>
         <div>
           <h1 class="text-lg font-bold tracking-tight text-slate-100 leading-tight">Schnarch-Tracker</h1>
-          <p class="text-xs text-slate-400">Nacht-Analyse &amp; Audio-Rekorder</p>
+          <p class="text-xs text-slate-400">AMOLED Nacht-Analyse &amp; Audio-Rekorder</p>
         </div>
       </div>
 
-      <!-- Status Badges -->
-      <div class="flex flex-col items-end gap-1.5">
-        <span id="wakeLockBadge" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium bg-slate-900 border border-slate-800 text-slate-400">
-          <span class="w-1.5 h-1.5 rounded-full bg-slate-600" id="wakeLockDot"></span>
-          <span id="wakeLockText">Wach-Modus aus</span>
-        </span>
-      </div>
+      <span id="wakeLockBadge" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-medium bg-card border border-borderSubtle text-slate-400">
+        <span class="w-2 h-2 rounded-full bg-slate-600" id="wakeLockDot"></span>
+        <span id="wakeLockText">Wach-Modus aus</span>
+      </span>
     </header>
 
-    <!-- Warnhinweis für unsicheren Kontext / Mikrofonfehler -->
+    <!-- Fehler-/HTTPS-Hinweis -->
     <div id="errorBanner" class="hidden rounded-2xl bg-rose-950/60 border border-rose-500/40 p-4 text-sm text-rose-200 space-y-1">
       <div class="font-semibold flex items-center gap-2 text-rose-300">
         <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
@@ -158,7 +181,6 @@
     <!-- STEUERUNG & LIVE-PEGEL                                              -->
     <!-- =================================================================== -->
     <section class="rounded-3xl bg-card border border-borderSubtle p-5 space-y-5 shadow-lg">
-      <!-- Status-Zeile -->
       <div class="flex items-center justify-between">
         <div class="flex items-center gap-2">
           <span id="liveIndicatorDot" class="w-2.5 h-2.5 rounded-full bg-slate-600"></span>
@@ -169,37 +191,35 @@
         </span>
       </div>
 
-      <!-- Live Audio-Pegel Balken mit Schwellenwert-Linie -->
+      <!-- Live Intensitäts-Balken -->
       <div class="space-y-2">
         <div class="flex justify-between items-baseline text-xs">
           <span class="text-slate-400" id="meterModeLabel">Live-Intensität (80–500 Hz Filter)</span>
           <span class="font-mono text-sm font-semibold text-slate-200">
-            <span id="liveLevelValue">0</span> <span class="text-slate-500 text-xs">/ 100</span>
+            <span id="liveLevelValue">0</span> <span class="text-slate-500 text-xs">/ 100 %</span>
           </span>
         </div>
         <div class="relative h-5 w-full rounded-full bg-surface border border-borderSubtle overflow-hidden">
-          <!-- Pegel-Füllung -->
           <div id="liveLevelBar"
-               class="h-full w-0 rounded-full bg-gradient-to-r from-indigo-500 via-amber-400 to-rose-500 transition-[width] duration-75">
+               class="h-full w-0 rounded-full bg-gradient-to-r from-cyan-500 via-indigo-500 to-amber-400 transition-[width] duration-75">
           </div>
-          <!-- Schwellenwert-Marker -->
           <div id="thresholdMarker"
                class="absolute top-0 bottom-0 w-0.5 bg-amber-300 shadow-[0_0_8px_rgba(252,211,77,0.9)] z-10"
                style="left: 30%;">
           </div>
         </div>
         <div class="flex justify-between text-[11px] text-slate-500">
-          <span>Leise (0)</span>
-          <span class="text-amber-300/90">Schwellenwert: <span id="thresholdBadgeVal">30</span></span>
-          <span>Laut (100)</span>
+          <span>Leise (0 %)</span>
+          <span class="text-amber-300/90">Schwellenwert: <span id="thresholdBadgeVal">30</span> %</span>
+          <span>Laut (100 %)</span>
         </div>
       </div>
 
-      <!-- Haupt-Aktionsbuttons -->
+      <!-- Haupt-Buttons -->
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
         <button id="toggleMonitorBtn"
-                class="w-full py-4 px-5 rounded-2xl font-semibold text-base flex items-center justify-center gap-2.5 bg-indigo-600 hover:bg-indigo-500 active:scale-[0.98] text-white transition shadow-md shadow-indigo-950/50">
-          <svg id="monitorBtnIcon" class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                class="w-full py-4 px-5 rounded-2xl font-semibold text-base flex items-center justify-center gap-2.5 bg-indigo-600 hover:bg-indigo-500 active:scale-[0.98] text-white transition shadow-md shadow-indigo-950/60">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4m-4-8a3 3 0 01-3-3V5a3 3 0 116 0v6a3 3 0 01-3 3z"/>
           </svg>
           <span id="monitorBtnText">Überwachung starten</span>
@@ -207,15 +227,15 @@
 
         <div class="grid grid-cols-2 gap-3">
           <button id="oledModeBtn"
-                  class="py-4 px-3 rounded-2xl font-medium text-sm flex items-center justify-center gap-2 bg-surface hover:bg-slate-900 active:scale-[0.98] text-slate-200 border border-borderSubtle transition">
-            <svg class="w-4 h-4 text-indigo-400 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                  class="py-4 px-3 rounded-2xl font-medium text-sm flex items-center justify-center gap-2 bg-surface hover:bg-slate-800 active:scale-[0.98] text-slate-200 border border-borderSubtle transition">
+            <svg class="w-4 h-4 text-cyan-400 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z"/>
             </svg>
             <span>OLED-Nacht</span>
           </button>
 
           <button id="demoBtn"
-                  class="py-4 px-3 rounded-2xl font-medium text-sm flex items-center justify-center gap-2 bg-surface hover:bg-slate-900 active:scale-[0.98] text-slate-300 border border-borderSubtle transition">
+                  class="py-4 px-3 rounded-2xl font-medium text-sm flex items-center justify-center gap-2 bg-surface hover:bg-slate-800 active:scale-[0.98] text-slate-300 border border-borderSubtle transition">
             <svg class="w-4 h-4 text-amber-400 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z"/>
             </svg>
@@ -223,14 +243,24 @@
           </button>
         </div>
       </div>
+
+      <!-- Prominenter ZIP-Export Button (Anforderung 2) -->
+      <button id="exportZipBtn"
+              disabled
+              class="w-full py-3.5 px-5 rounded-2xl font-semibold text-sm flex items-center justify-center gap-2.5 bg-cyan-600/20 hover:bg-cyan-600/30 disabled:opacity-40 disabled:cursor-not-allowed border border-cyan-500/40 text-cyan-300 transition active:scale-[0.98]">
+        <svg class="w-5 h-5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/>
+        </svg>
+        <span id="exportZipBtnText">Komplette Messung speichern (.zip)</span>
+      </button>
     </section>
 
     <!-- =================================================================== -->
-    <!-- KPI ZUSAMMENFASSUNG                                                 -->
+    <!-- KPI KARTEN                                                          -->
     <!-- =================================================================== -->
     <section class="grid grid-cols-2 sm:grid-cols-4 gap-3">
       <div class="rounded-2xl bg-card border border-borderSubtle p-4">
-        <div class="text-[11px] uppercase tracking-wider text-slate-400">Überwachung</div>
+        <div class="text-[11px] uppercase tracking-wider text-slate-400">Messdauer</div>
         <div id="kpiDuration" class="mt-1 text-xl font-bold text-slate-100 tabular-nums">00:00:00</div>
       </div>
       <div class="rounded-2xl bg-card border border-borderSubtle p-4">
@@ -238,31 +268,66 @@
         <div id="kpiCount" class="mt-1 text-xl font-bold text-rose-400 tabular-nums">0</div>
       </div>
       <div class="rounded-2xl bg-card border border-borderSubtle p-4">
-        <div class="text-[11px] uppercase tracking-wider text-slate-400">Gesamtdauer</div>
+        <div class="text-[11px] uppercase tracking-wider text-slate-400">Schnarchdauer</div>
         <div id="kpiSnoreTotal" class="mt-1 text-xl font-bold text-amber-300 tabular-nums">0 s</div>
       </div>
       <div class="rounded-2xl bg-card border border-borderSubtle p-4">
         <div class="text-[11px] uppercase tracking-wider text-slate-400">Max. Intensität</div>
-        <div id="kpiMaxIntensity" class="mt-1 text-xl font-bold text-indigo-400 tabular-nums">0</div>
+        <div id="kpiMaxIntensity" class="mt-1 text-xl font-bold text-cyan-400 tabular-nums">0 %</div>
       </div>
     </section>
 
     <!-- =================================================================== -->
-    <!-- INTERAKTIVES DIAGRAMM (Zeit vs. Intensität)                         -->
+    <!-- INTERAKTIVES CANVAS-DIAGRAMM (Gesamtansicht + Pinch-to-Zoom)        -->
     <!-- =================================================================== -->
     <section class="rounded-3xl bg-card border border-borderSubtle p-5 space-y-3">
-      <div class="flex items-center justify-between">
+      <div class="flex flex-wrap items-start justify-between gap-2">
         <div>
           <h2 class="text-base font-semibold text-slate-100">Schnarch-Verlauf</h2>
-          <p class="text-xs text-slate-400">X-Achse: Uhrzeit &bull; Y-Achse: Intensität (0–100)</p>
+          <p class="text-xs text-slate-400">2 Finger: Zoomen &bull; 1 Finger: Verschieben &bull; Tippen: Details</p>
         </div>
-        <div class="flex items-center gap-3 text-[11px] text-slate-400">
-          <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-rose-500"></span>Schnarchen</span>
-          <span class="flex items-center gap-1"><span class="w-3 h-0.5 bg-amber-300"></span>Schwelle</span>
+        <!-- Zoom-Status & Steuerung -->
+        <div class="flex items-center gap-1.5">
+          <span id="zoomBadge" class="px-2.5 py-1 rounded-xl bg-surface border border-borderSubtle text-[11px] font-mono text-cyan-300">
+            1.0x – Gesamter Zeitraum
+          </span>
         </div>
       </div>
-      <div class="relative w-full h-60 sm:h-72">
-        <canvas id="snoreChart"></canvas>
+
+      <!-- Canvas Container -->
+      <div id="chartContainer" class="relative w-full h-64 sm:h-72 rounded-2xl bg-surface border border-borderSubtle overflow-hidden">
+        <canvas id="snoreCanvas" class="w-full h-full block"></canvas>
+
+        <!-- Event-Tooltip beim Antippen -->
+        <div id="chartTooltip"
+             class="hidden absolute z-20 pointer-events-none px-3 py-2 rounded-xl bg-night/95 border border-indigo-500/50 shadow-xl text-xs space-y-0.5 backdrop-blur-sm">
+          <div id="tooltipTime" class="font-mono font-semibold text-slate-100"></div>
+          <div id="tooltipDetails" class="text-slate-300"></div>
+        </div>
+      </div>
+
+      <!-- Zoom Buttons & Legende -->
+      <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+        <div class="flex items-center gap-3 text-[11px] text-slate-400">
+          <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-rose-500"></span>Schnarchen</span>
+          <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-cyan-400"></span>Pegel</span>
+          <span class="flex items-center gap-1"><span class="w-3 h-0.5 bg-amber-300"></span>Schwelle</span>
+        </div>
+
+        <div class="flex items-center gap-1.5">
+          <button id="zoomOutBtn" aria-label="Rauszoomen"
+                  class="w-9 h-9 rounded-xl bg-surface hover:bg-slate-800 border border-borderSubtle text-slate-200 font-bold text-base flex items-center justify-center active:scale-95 transition">
+            −
+          </button>
+          <button id="zoomInBtn" aria-label="Reinzoomen"
+                  class="w-9 h-9 rounded-xl bg-surface hover:bg-slate-800 border border-borderSubtle text-slate-200 font-bold text-base flex items-center justify-center active:scale-95 transition">
+            +
+          </button>
+          <button id="zoomResetBtn"
+                  class="hidden px-3 h-9 rounded-xl bg-indigo-600/25 hover:bg-indigo-600/40 border border-indigo-500/40 text-indigo-300 text-xs font-medium active:scale-95 transition">
+            Gesamtansicht (Reset)
+          </button>
+        </div>
       </div>
     </section>
 
@@ -275,11 +340,10 @@
       <!-- Schwellenwert -->
       <div class="space-y-2">
         <div class="flex justify-between text-sm">
-          <label for="thresholdSlider" class="text-slate-300 font-medium">Empfindlichkeit / Schwellenwert</label>
-          <span id="thresholdValText" class="font-mono text-amber-300 font-semibold">30</span>
+          <label for="thresholdSlider" class="text-slate-300 font-medium">Schwellenwert (Empfindlichkeit)</label>
+          <span id="thresholdValText" class="font-mono text-amber-300 font-semibold">30 %</span>
         </div>
         <input id="thresholdSlider" type="range" min="5" max="95" step="1" value="30" class="w-full" />
-        <p class="text-xs text-slate-500">Niedrigerer Wert = empfindlicher. Teste den Balken oben vor dem Schlafen.</p>
       </div>
 
       <!-- Mindestdauer -->
@@ -289,91 +353,80 @@
           <span id="minDurationValText" class="font-mono text-indigo-300 font-semibold">1.5 s</span>
         </div>
         <input id="minDurationSlider" type="range" min="0.5" max="5.0" step="0.5" value="1.5" class="w-full" />
-        <p class="text-xs text-slate-500">Kürzere Geräusche (z. B. kurzes Rascheln) werden verworfen.</p>
       </div>
 
-      <!-- Cooldown / Zusammenfassungs-Pause -->
+      <!-- Stille-Nachlaufzeit / Cooldown -->
       <div class="space-y-2">
         <div class="flex justify-between text-sm">
-          <label for="cooldownSlider" class="text-slate-300 font-medium">Zusammenfassungs-Pause (Cooldown)</label>
+          <label for="cooldownSlider" class="text-slate-300 font-medium">Stille-Nachlaufzeit (Cooldown)</label>
           <span id="cooldownValText" class="font-mono text-indigo-300 font-semibold">3 s</span>
         </div>
         <input id="cooldownSlider" type="range" min="1" max="10" step="1" value="3" class="w-full" />
-        <p class="text-xs text-slate-500">Fasst aufeinanderfolgende Atemzüge zu einer einzigen Aufnahme zusammen.</p>
       </div>
 
       <!-- Toggles -->
       <div class="space-y-3 pt-2 border-t border-borderSubtle">
-        <!-- Frequenzfilter Toggle -->
         <label class="flex items-center justify-between gap-4 cursor-pointer py-1">
           <div>
             <div class="text-sm font-medium text-slate-200">Schnarch-Frequenzfilter (80–500 Hz)</div>
-            <div class="text-xs text-slate-400">Fokussiert auf tiefe Schnarchfrequenzen, blendet hohes Rauschen aus.</div>
+            <div class="text-xs text-slate-400">Fokussiert auf tiefe Schnarchfrequenzen, filtert hohes Rauschen.</div>
           </div>
           <input id="freqFilterToggle" type="checkbox" checked class="sr-only peer" />
-          <div class="w-12 h-7 bg-slate-800 peer-focus:outline-none rounded-full peer peer-checked:bg-indigo-600 relative shrink-0 transition after:content-[''] after:absolute after:top-1 after:left-1 after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:after:translate-x-5"></div>
+          <div class="w-12 h-7 bg-slate-800 rounded-full peer peer-checked:bg-indigo-600 relative shrink-0 transition after:content-[''] after:absolute after:top-1 after:left-1 after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:after:translate-x-5"></div>
         </label>
 
-        <!-- Auto-Download Toggle -->
         <label class="flex items-center justify-between gap-4 cursor-pointer py-1">
           <div>
-            <div class="text-sm font-medium text-slate-200">Auto-Download in Downloads-Ordner</div>
-            <div class="text-xs text-slate-400">Speichert jede Aufnahme automatisch. Hinweis: Chrome fragt ggf. nach Erlaubnis für mehrere Downloads.</div>
+            <div class="text-sm font-medium text-slate-200">Sofort-Download einzelner Aufnahmen</div>
+            <div class="text-xs text-slate-400">Lädt jede Aufnahme direkt nach dem Event herunter (alternativ zum ZIP-Export).</div>
           </div>
           <input id="autoDownloadToggle" type="checkbox" class="sr-only peer" />
-          <div class="w-12 h-7 bg-slate-800 peer-focus:outline-none rounded-full peer peer-checked:bg-indigo-600 relative shrink-0 transition after:content-[''] after:absolute after:top-1 after:left-1 after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:after:translate-x-5"></div>
+          <div class="w-12 h-7 bg-slate-800 rounded-full peer peer-checked:bg-indigo-600 relative shrink-0 transition after:content-[''] after:absolute after:top-1 after:left-1 after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:after:translate-x-5"></div>
         </label>
       </div>
     </section>
 
     <!-- =================================================================== -->
-    <!-- AUFNAHMEN & EVENT-LOG                                               -->
+    <!-- EVENT-PROTOKOLL & AUFNAHMEN                                         -->
     <!-- =================================================================== -->
     <section class="rounded-3xl bg-card border border-borderSubtle p-5 space-y-4">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 class="text-base font-semibold text-slate-100">Erkannte Schnarch-Events</h2>
-          <p class="text-xs text-slate-400">Direkt anhören oder als Audiodatei sichern</p>
+          <p class="text-xs text-slate-400">Direkt abspielen oder einzeln herunterladen</p>
         </div>
-        <div class="flex items-center gap-2">
-          <button id="exportCsvBtn"
-                  class="px-3 py-2 rounded-xl text-xs font-medium bg-surface hover:bg-slate-900 border border-borderSubtle text-slate-200 transition active:scale-95">
-            CSV-Export
-          </button>
-          <button id="clearEventsBtn"
-                  class="px-3 py-2 rounded-xl text-xs font-medium bg-surface hover:bg-rose-950/60 border border-borderSubtle hover:border-rose-500/40 text-slate-300 hover:text-rose-300 transition active:scale-95">
-            Zurücksetzen
-          </button>
-        </div>
+        <button id="clearEventsBtn"
+                class="px-3.5 py-2 rounded-xl text-xs font-medium bg-surface hover:bg-rose-950/60 border border-borderSubtle hover:border-rose-500/40 text-slate-300 hover:text-rose-300 transition active:scale-95">
+          Messung zurücksetzen
+        </button>
       </div>
 
-      <!-- Event Liste -->
-      <div id="eventList" class="space-y-3 max-h-[420px] overflow-y-auto custom-scroll pr-1">
+      <div id="eventList" class="space-y-3 max-h-[460px] overflow-y-auto custom-scroll pr-1">
         <div id="emptyState" class="py-10 text-center text-sm text-slate-500 border border-dashed border-borderSubtle rounded-2xl">
           Noch keine Schnarch-Events aufgezeichnet.<br />
-          <span class="text-xs text-slate-600">Starte die Überwachung oder teste die App über „Demo-Daten“.</span>
+          <span class="text-xs text-slate-600">Starte die Überwachung oder tippe auf „Demo-Daten“.</span>
         </div>
       </div>
     </section>
 
-    <!-- Footer Hinweis -->
-    <footer class="text-center text-[11px] text-slate-600 pb-4">
-      Alle Audio-Daten bleiben lokal auf deinem Gerät. Für den Nachtbetrieb empfehlen wir, das Smartphone ans Ladegerät anzuschließen und den OLED-Nachtmodus zu aktivieren.
+    <footer class="text-center text-[11px] text-slate-500 pb-4">
+      100 % lokal auf deinem Gerät – keine Cloud, kein Server-Upload. Tipp: Ladegerät anschließen &amp; OLED-Nachtmodus nutzen.
     </footer>
   </div>
 
   <!-- ===================================================================== -->
-  <!-- JAVASCRIPT LOGIK                                                      -->
+  <!-- JAVASCRIPT                                                            -->
   <!-- ===================================================================== -->
   <script>
     (() => {
       // ---------------------------------------------------------------------
-      // 1. ZUSTAND (STATE) & KONFIGURATION
+      // 1. ZUSTAND (STATE)
       // ---------------------------------------------------------------------
       const state = {
         isMonitoring: false,
         isSnoring: false,
-        sessionStartTime: null,
+        sessionStartTs: null,
+        sessionEndTs: null,
         wakeLock: null,
 
         // Einstellungen
@@ -383,7 +436,7 @@
         useFreqFilter: true,
         autoDownload: false,
 
-        // Audio-Objekte
+        // Audio
         mediaStream: null,
         audioContext: null,
         analyser: null,
@@ -392,37 +445,51 @@
         mimeType: '',
         fileExtension: 'webm',
 
-        // Aktuelles Schnarch-Event
-        currentEventStart: null,
+        // Aktuelles Event
+        currentEventStartTs: null,
         currentEventPeak: 0,
         currentEventSum: 0,
         currentEventSamples: 0,
         cooldownTimer: null,
 
-        // Daten & Verlauf
-        events: [],
-        chartPoints: [], // { time: 'HH:MM:SS', value: number, isSnore: boolean }
+        // Messdaten
+        events: [],      // { id, startTs, endTs, durationSec, peak, avg, blob, audioUrl, filename, ext }
+        dataPoints: [],  // { ts: number, val: number, isSnore: boolean }
         maxIntensityOverall: 0,
+        latestIntensity: 0,
         rafId: null,
         sampleIntervalId: null,
         timerIntervalId: null,
-        latestIntensity: 0
+
+        // Diagramm-Zoom & Panning
+        viewStartTs: null,
+        viewEndTs: null,
+        isZoomed: false,
+        selectedEventId: null
       };
 
       // ---------------------------------------------------------------------
-      // 2. DOM-ELEMENTE
+      // 2. DOM-REFERENZEN
       // ---------------------------------------------------------------------
       const el = {
         toggleMonitorBtn: document.getElementById('toggleMonitorBtn'),
         monitorBtnText: document.getElementById('monitorBtnText'),
-        monitorBtnIcon: document.getElementById('monitorBtnIcon'),
         oledModeBtn: document.getElementById('oledModeBtn'),
         demoBtn: document.getElementById('demoBtn'),
+        exportZipBtn: document.getElementById('exportZipBtn'),
+        exportZipBtnText: document.getElementById('exportZipBtnText'),
+
         oledOverlay: document.getElementById('oledOverlay'),
+        oledMovableBlock: document.getElementById('oledMovableBlock'),
         oledClock: document.getElementById('oledClock'),
         oledRecDot: document.getElementById('oledRecDot'),
         oledStatusText: document.getElementById('oledStatusText'),
         oledEventCounter: document.getElementById('oledEventCounter'),
+        oledExitBtn: document.getElementById('oledExitBtn'),
+
+        confirmModal: document.getElementById('confirmModal'),
+        confirmCancelBtn: document.getElementById('confirmCancelBtn'),
+        confirmOkBtn: document.getElementById('confirmOkBtn'),
 
         wakeLockBadge: document.getElementById('wakeLockBadge'),
         wakeLockDot: document.getElementById('wakeLockDot'),
@@ -447,6 +514,16 @@
         kpiSnoreTotal: document.getElementById('kpiSnoreTotal'),
         kpiMaxIntensity: document.getElementById('kpiMaxIntensity'),
 
+        chartContainer: document.getElementById('chartContainer'),
+        snoreCanvas: document.getElementById('snoreCanvas'),
+        chartTooltip: document.getElementById('chartTooltip'),
+        tooltipTime: document.getElementById('tooltipTime'),
+        tooltipDetails: document.getElementById('tooltipDetails'),
+        zoomBadge: document.getElementById('zoomBadge'),
+        zoomInBtn: document.getElementById('zoomInBtn'),
+        zoomOutBtn: document.getElementById('zoomOutBtn'),
+        zoomResetBtn: document.getElementById('zoomResetBtn'),
+
         thresholdSlider: document.getElementById('thresholdSlider'),
         thresholdValText: document.getElementById('thresholdValText'),
         minDurationSlider: document.getElementById('minDurationSlider'),
@@ -458,45 +535,52 @@
 
         eventList: document.getElementById('eventList'),
         emptyState: document.getElementById('emptyState'),
-        exportCsvBtn: document.getElementById('exportCsvBtn'),
-        clearEventsBtn: document.getElementById('clearEventsBtn'),
-        snoreChartCanvas: document.getElementById('snoreChart')
+        clearEventsBtn: document.getElementById('clearEventsBtn')
       };
 
       // ---------------------------------------------------------------------
-      // 3. HILFSFUNKTIONEN (Formatierung, Toast, Fehler)
+      // 3. HILFSFUNKTIONEN
       // ---------------------------------------------------------------------
-      function pad2(n) {
-        return String(n).padStart(2, '0');
+      const pad2 = (n) => String(n).padStart(2, '0');
+
+      function formatTimeHMS(ts) {
+        const d = new Date(ts);
+        return `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
       }
 
-      function formatTimeHMS(date) {
-        return `${pad2(date.getHours())}:${pad2(date.getMinutes())}:${pad2(date.getSeconds())}`;
+      function formatTimeHM(ts) {
+        const d = new Date(ts);
+        return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
       }
 
-      function formatDurationHMS(totalSeconds) {
-        const hrs = Math.floor(totalSeconds / 3600);
-        const mins = Math.floor((totalSeconds % 3600) / 60);
-        const secs = Math.floor(totalSeconds % 60);
+      function formatDateDE(ts) {
+        const d = new Date(ts);
+        return `${pad2(d.getDate())}.${pad2(d.getMonth() + 1)}.${d.getFullYear()}`;
+      }
+
+      function formatDurationHMS(totalSec) {
+        const hrs = Math.floor(totalSec / 3600);
+        const mins = Math.floor((totalSec % 3600) / 60);
+        const secs = Math.floor(totalSec % 60);
         return `${pad2(hrs)}:${pad2(mins)}:${pad2(secs)}`;
       }
 
-      function formatFilenameTimestamp(date) {
-        const y = date.getFullYear();
-        const m = pad2(date.getMonth() + 1);
-        const d = pad2(date.getDate());
-        const H = pad2(date.getHours());
-        const M = pad2(date.getMinutes());
-        const S = pad2(date.getSeconds());
-        return `${y}-${m}-${d}_${H}-${M}-${S}`;
+      function formatFilenameDateHM(ts) {
+        const d = new Date(ts);
+        return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}_${pad2(d.getHours())}-${pad2(d.getMinutes())}`;
+      }
+
+      function formatFilenameHMS(ts) {
+        const d = new Date(ts);
+        return `${pad2(d.getHours())}-${pad2(d.getMinutes())}-${pad2(d.getSeconds())}`;
       }
 
       function showToast(message, type = 'info') {
         const colors = {
-          info: 'bg-slate-900 border-indigo-500/40 text-slate-100',
-          success: 'bg-emerald-950/90 border-emerald-500/40 text-emerald-100',
-          warning: 'bg-amber-950/90 border-amber-500/40 text-amber-100',
-          error: 'bg-rose-950/90 border-rose-500/40 text-rose-100'
+          info: 'bg-slate-900/95 border-indigo-500/40 text-slate-100',
+          success: 'bg-emerald-950/95 border-emerald-500/40 text-emerald-100',
+          warning: 'bg-amber-950/95 border-amber-500/40 text-amber-100',
+          error: 'bg-rose-950/95 border-rose-500/40 text-rose-100'
         };
         const toast = document.createElement('div');
         toast.className = `px-4 py-3 rounded-2xl border text-xs font-medium shadow-xl backdrop-blur-md transition-all duration-300 ${colors[type] || colors.info}`;
@@ -506,7 +590,7 @@
           toast.style.opacity = '0';
           toast.style.transform = 'translateY(-6px)';
           setTimeout(() => toast.remove(), 300);
-        }, 3200);
+        }, 3600);
       }
 
       function showErrorBanner(title, message) {
@@ -519,109 +603,15 @@
         el.errorBanner.classList.add('hidden');
       }
 
-      // Prüfe sicheren Kontext (HTTPS oder localhost)
       if (!window.isSecureContext && location.hostname !== 'localhost' && location.hostname !== '127.0.0.1') {
         showErrorBanner(
-          'Unsichere Verbindung erkannt',
-          'Browser erlauben den Mikrofonzugriff aus Sicherheitsgründen nur über HTTPS oder localhost. Öffne diese Seite über eine HTTPS-URL, damit die Live-Überwachung funktioniert. Die Demo-Daten kannst du sofort testen.'
+          'HTTPS erforderlich für Mikrofon',
+          'Browser erlauben den Mikrofonzugriff nur über HTTPS. Öffne die Seite über deinen GitHub-Pages-Link. Die Demo-Daten funktionieren auch lokal.'
         );
       }
 
       // ---------------------------------------------------------------------
-      // 4. CHART.JS INITIALISIERUNG
-      // ---------------------------------------------------------------------
-      const snoreChart = new Chart(el.snoreChartCanvas.getContext('2d'), {
-        type: 'line',
-        data: {
-          labels: [],
-          datasets: [
-            {
-              label: 'Intensität',
-              data: [],
-              borderColor: '#818cf8',
-              backgroundColor: 'rgba(129, 140, 248, 0.12)',
-              borderWidth: 2,
-              fill: true,
-              tension: 0.3,
-              pointRadius: (ctx) => {
-                const pt = state.chartPoints[ctx.dataIndex];
-                return pt && pt.isSnore ? 4 : 0;
-              },
-              pointBackgroundColor: (ctx) => {
-                const pt = state.chartPoints[ctx.dataIndex];
-                return pt && pt.isSnore ? '#f43f5e' : '#818cf8';
-              },
-              pointBorderColor: '#000000',
-              pointBorderWidth: 1,
-              segment: {
-                borderColor: (ctx) => {
-                  const v = Math.max(ctx.p0.parsed.y, ctx.p1.parsed.y);
-                  return v >= state.threshold ? '#f43f5e' : '#818cf8';
-                }
-              }
-            },
-            {
-              label: 'Schwellenwert',
-              data: [],
-              borderColor: 'rgba(252, 211, 77, 0.75)',
-              borderWidth: 1.5,
-              borderDash: [6, 6],
-              pointRadius: 0,
-              fill: false,
-              tension: 0
-            }
-          ]
-        },
-        options: {
-          responsive: true,
-          maintainAspectRatio: false,
-          animation: { duration: 150 },
-          interaction: { mode: 'index', intersect: false },
-          plugins: {
-            legend: { display: false },
-            tooltip: {
-              backgroundColor: '#0c0d12',
-              titleColor: '#e2e8f0',
-              bodyColor: '#cbd5e1',
-              borderColor: '#222638',
-              borderWidth: 1,
-              padding: 10,
-              callbacks: {
-                label: (ctx) => {
-                  if (ctx.datasetIndex === 0) return `Intensität: ${ctx.parsed.y}`;
-                  return `Schwellenwert: ${ctx.parsed.y}`;
-                }
-              }
-            }
-          },
-          scales: {
-            x: {
-              ticks: { color: '#64748b', maxTicksLimit: 6, font: { size: 10 } },
-              grid: { color: 'rgba(34, 38, 56, 0.4)' }
-            },
-            y: {
-              min: 0,
-              max: 100,
-              ticks: { color: '#64748b', stepSize: 25, font: { size: 10 } },
-              grid: { color: 'rgba(34, 38, 56, 0.5)' }
-            }
-          }
-        }
-      });
-
-      function updateChart() {
-        const MAX_POINTS = 180; // Begrenzt die Punkte für flüssige Performance
-        if (state.chartPoints.length > MAX_POINTS) {
-          state.chartPoints = state.chartPoints.slice(-MAX_POINTS);
-        }
-        snoreChart.data.labels = state.chartPoints.map((p) => p.time);
-        snoreChart.data.datasets[0].data = state.chartPoints.map((p) => p.value);
-        snoreChart.data.datasets[1].data = state.chartPoints.map(() => state.threshold);
-        snoreChart.update('none');
-      }
-
-      // ---------------------------------------------------------------------
-      // 5. WAKE LOCK API (Bildschirm wach halten)
+      // 4. WAKE LOCK API
       // ---------------------------------------------------------------------
       async function requestWakeLock() {
         if (!('wakeLock' in navigator)) {
@@ -632,20 +622,16 @@
           state.wakeLock = await navigator.wakeLock.request('screen');
           updateWakeLockUI(true, 'Wach-Modus aktiv');
           state.wakeLock.addEventListener('release', () => {
-            if (!state.isMonitoring) {
-              updateWakeLockUI(false, 'Wach-Modus aus');
-            }
+            if (!state.isMonitoring) updateWakeLockUI(false, 'Wach-Modus aus');
           });
-        } catch (err) {
+        } catch (_) {
           updateWakeLockUI(false, 'Wach-Modus blockiert');
         }
       }
 
       async function releaseWakeLock() {
         if (state.wakeLock) {
-          try {
-            await state.wakeLock.release();
-          } catch (_) {}
+          try { await state.wakeLock.release(); } catch (_) {}
           state.wakeLock = null;
         }
         updateWakeLockUI(false, 'Wach-Modus aus');
@@ -654,11 +640,11 @@
       function updateWakeLockUI(active, label) {
         el.wakeLockText.textContent = label;
         if (active) {
-          el.wakeLockBadge.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium bg-emerald-950/60 border border-emerald-500/40 text-emerald-300';
-          el.wakeLockDot.className = 'w-1.5 h-1.5 rounded-full bg-emerald-400';
+          el.wakeLockBadge.className = 'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-medium bg-emerald-950/60 border border-emerald-500/40 text-emerald-300';
+          el.wakeLockDot.className = 'w-2 h-2 rounded-full bg-emerald-400';
         } else {
-          el.wakeLockBadge.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium bg-slate-900 border border-slate-800 text-slate-400';
-          el.wakeLockDot.className = 'w-1.5 h-1.5 rounded-full bg-slate-600';
+          el.wakeLockBadge.className = 'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-medium bg-card border border-borderSubtle text-slate-400';
+          el.wakeLockDot.className = 'w-2 h-2 rounded-full bg-slate-600';
         }
       }
 
@@ -669,7 +655,447 @@
       });
 
       // ---------------------------------------------------------------------
-      // 6. AUDIO-ANALYSE & SCHNARCH-ERKENNUNG (Web Audio API + MediaRecorder)
+      // 5. EIGENES HIDPI CANVAS-DIAGRAMM (GESAMTANSICHT + PINCH-TO-ZOOM)
+      // ---------------------------------------------------------------------
+      const CHART_PAD = { top: 20, right: 16, bottom: 32, left: 38 };
+
+      function getFullTimeBounds() {
+        if (state.dataPoints.length === 0) return null;
+        const minTs = state.dataPoints[0].ts;
+        const maxTs = state.dataPoints[state.dataPoints.length - 1].ts;
+        return { minTs, maxTs: Math.max(maxTs, minTs + 10000) };
+      }
+
+      function resetZoom(silent = false) {
+        const bounds = getFullTimeBounds();
+        if (!bounds) {
+          state.viewStartTs = null;
+          state.viewEndTs = null;
+        } else {
+          state.viewStartTs = bounds.minTs;
+          state.viewEndTs = bounds.maxTs;
+        }
+        state.isZoomed = false;
+        hideChartTooltip();
+        updateZoomUI();
+        drawChart();
+        if (!silent) showToast('Gesamtansicht wiederhergestellt', 'info');
+      }
+
+      function updateZoomUI() {
+        const bounds = getFullTimeBounds();
+        if (!bounds || !state.isZoomed || state.viewStartTs === null) {
+          el.zoomBadge.textContent = '1.0x – Gesamter Zeitraum';
+          el.zoomResetBtn.classList.add('hidden');
+          return;
+        }
+        const fullSpan = bounds.maxTs - bounds.minTs;
+        const curSpan = Math.max(1, state.viewEndTs - state.viewStartTs);
+        const factor = fullSpan / curSpan;
+        if (factor <= 1.03) {
+          state.isZoomed = false;
+          state.viewStartTs = bounds.minTs;
+          state.viewEndTs = bounds.maxTs;
+          el.zoomBadge.textContent = '1.0x – Gesamter Zeitraum';
+          el.zoomResetBtn.classList.add('hidden');
+        } else {
+          el.zoomBadge.textContent = `${factor.toFixed(1)}x`;
+          el.zoomResetBtn.classList.remove('hidden');
+        }
+      }
+
+      function applyZoom(zoomMultiplier, anchorRatio = 0.5) {
+        const bounds = getFullTimeBounds();
+        if (!bounds) return;
+
+        const fullSpan = bounds.maxTs - bounds.minTs;
+        const curStart = state.isZoomed && state.viewStartTs !== null ? state.viewStartTs : bounds.minTs;
+        const curEnd = state.isZoomed && state.viewEndTs !== null ? state.viewEndTs : bounds.maxTs;
+        const curSpan = curEnd - curStart;
+
+        const minSpan = Math.max(10000, fullSpan / 60); // Max 60x Zoom
+        let newSpan = curSpan / zoomMultiplier;
+        newSpan = Math.max(minSpan, Math.min(fullSpan, newSpan));
+
+        const anchorTs = curStart + anchorRatio * curSpan;
+        let newStart = anchorTs - anchorRatio * newSpan;
+        let newEnd = newStart + newSpan;
+
+        if (newStart < bounds.minTs) {
+          newStart = bounds.minTs;
+          newEnd = newStart + newSpan;
+        }
+        if (newEnd > bounds.maxTs) {
+          newEnd = bounds.maxTs;
+          newStart = newEnd - newSpan;
+        }
+
+        state.viewStartTs = Math.max(bounds.minTs, newStart);
+        state.viewEndTs = Math.min(bounds.maxTs, newEnd);
+        state.isZoomed = (state.viewEndTs - state.viewStartTs) < fullSpan * 0.985;
+
+        hideChartTooltip();
+        updateZoomUI();
+        drawChart();
+      }
+
+      function applyPan(deltaPx, plotWidth) {
+        const bounds = getFullTimeBounds();
+        if (!bounds || !state.isZoomed || plotWidth <= 0) return;
+
+        const curSpan = state.viewEndTs - state.viewStartTs;
+        const deltaTs = -(deltaPx / plotWidth) * curSpan;
+
+        let newStart = state.viewStartTs + deltaTs;
+        let newEnd = state.viewEndTs + deltaTs;
+
+        if (newStart < bounds.minTs) {
+          newStart = bounds.minTs;
+          newEnd = newStart + curSpan;
+        }
+        if (newEnd > bounds.maxTs) {
+          newEnd = bounds.maxTs;
+          newStart = newEnd - curSpan;
+        }
+
+        state.viewStartTs = newStart;
+        state.viewEndTs = newEnd;
+        hideChartTooltip();
+        drawChart();
+      }
+
+      function renderChartToContext(ctx, width, height, options = {}) {
+        const pad = options.pad || CHART_PAD;
+        const plotW = width - pad.left - pad.right;
+        const plotH = height - pad.top - pad.bottom;
+
+        // Hintergrund
+        ctx.fillStyle = options.bgColor || '#0d1320';
+        ctx.fillRect(0, 0, width, height);
+
+        const bounds = getFullTimeBounds();
+        if (!bounds || state.dataPoints.length === 0) {
+          ctx.fillStyle = '#64748b';
+          ctx.font = '13px Inter, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText('Noch keine Messdaten vorhanden – starte die Überwachung oder lade Demo-Daten', width / 2, height / 2);
+          return;
+        }
+
+        const vStart = options.forceFull ? bounds.minTs : (state.isZoomed && state.viewStartTs !== null ? state.viewStartTs : bounds.minTs);
+        const vEnd = options.forceFull ? bounds.maxTs : (state.isZoomed && state.viewEndTs !== null ? state.viewEndTs : bounds.maxTs);
+        const vSpan = Math.max(1, vEnd - vStart);
+
+        const tsToX = (ts) => pad.left + ((ts - vStart) / vSpan) * plotW;
+        const valToY = (val) => pad.top + plotH - (Math.max(0, Math.min(100, val)) / 100) * plotH;
+
+        // Horizontales Gitter & Y-Achse (0, 25, 50, 75, 100)
+        ctx.strokeStyle = 'rgba(51, 65, 85, 0.45)';
+        ctx.lineWidth = 1;
+        ctx.fillStyle = '#64748b';
+        ctx.font = `${options.fontSize || 11}px Inter, sans-serif`;
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'middle';
+
+        [0, 25, 50, 75, 100].forEach((val) => {
+          const y = Math.round(valToY(val)) + 0.5;
+          ctx.beginPath();
+          ctx.moveTo(pad.left, y);
+          ctx.lineTo(width - pad.right, y);
+          ctx.stroke();
+          ctx.fillText(`${val}`, pad.left - 8, y);
+        });
+
+        // X-Achsen-Beschriftungen (Zeit)
+        const tickCount = options.xTicks || Math.max(4, Math.min(7, Math.floor(plotW / 75)));
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'top';
+        const showSeconds = vSpan < 10 * 60 * 1000;
+
+        for (let i = 0; i <= tickCount; i++) {
+          const ratio = i / tickCount;
+          const ts = vStart + ratio * vSpan;
+          const x = pad.left + ratio * plotW;
+
+          ctx.strokeStyle = 'rgba(51, 65, 85, 0.28)';
+          ctx.beginPath();
+          ctx.moveTo(x, pad.top);
+          ctx.lineTo(x, pad.top + plotH);
+          ctx.stroke();
+
+          ctx.fillStyle = '#64748b';
+          const label = showSeconds ? formatTimeHMS(ts) : formatTimeHM(ts);
+          ctx.fillText(label, x, pad.top + plotH + 8);
+        }
+
+        // Clipping-Bereich für Daten
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(pad.left, pad.top, plotW, plotH);
+        ctx.clip();
+
+        // Hervorgehobene Schnarch-Event-Zonen im Hintergrund
+        state.events.forEach((ev) => {
+          if (ev.endTs < vStart || ev.startTs > vEnd) return;
+          const x1 = tsToX(ev.startTs);
+          const x2 = Math.max(x1 + 3, tsToX(ev.endTs));
+          ctx.fillStyle = 'rgba(244, 63, 94, 0.16)';
+          ctx.fillRect(x1, pad.top, x2 - x1, plotH);
+        });
+
+        // Sichtbare Datenpunkte filtern (mit je 1 Punkt Puffer links/rechts)
+        const pts = state.dataPoints;
+        let firstIdx = 0;
+        let lastIdx = pts.length - 1;
+        for (let i = 0; i < pts.length; i++) {
+          if (pts[i].ts >= vStart) { firstIdx = Math.max(0, i - 1); break; }
+        }
+        for (let i = pts.length - 1; i >= 0; i--) {
+          if (pts[i].ts <= vEnd) { lastIdx = Math.min(pts.length - 1, i + 1); break; }
+        }
+
+        // Flächenfüllung unter der Kurve
+        const grad = ctx.createLinearGradient(0, pad.top, 0, pad.top + plotH);
+        grad.addColorStop(0, 'rgba(34, 211, 238, 0.28)');
+        grad.addColorStop(1, 'rgba(34, 211, 238, 0.01)');
+
+        ctx.beginPath();
+        ctx.moveTo(tsToX(pts[firstIdx].ts), pad.top + plotH);
+        for (let i = firstIdx; i <= lastIdx; i++) {
+          ctx.lineTo(tsToX(pts[i].ts), valToY(pts[i].val));
+        }
+        ctx.lineTo(tsToX(pts[lastIdx].ts), pad.top + plotH);
+        ctx.closePath();
+        ctx.fillStyle = grad;
+        ctx.fill();
+
+        // Intensitäts-Linie (Cyan unter Schwelle, Rose über Schwelle)
+        ctx.lineWidth = options.lineWidth || 2;
+        ctx.lineJoin = 'round';
+        for (let i = firstIdx; i < lastIdx; i++) {
+          const p0 = pts[i];
+          const p1 = pts[i + 1];
+          const above = p0.val >= state.threshold || p1.val >= state.threshold;
+          ctx.strokeStyle = above ? '#f43f5e' : '#22d3ee';
+          ctx.beginPath();
+          ctx.moveTo(tsToX(p0.ts), valToY(p0.val));
+          ctx.lineTo(tsToX(p1.ts), valToY(p1.val));
+          ctx.stroke();
+        }
+
+        // Event-Marker (Spitzenpunkte)
+        state.events.forEach((ev) => {
+          const midTs = (ev.startTs + ev.endTs) / 2;
+          if (midTs < vStart || midTs > vEnd) return;
+          const x = tsToX(midTs);
+          const y = valToY(ev.peak);
+          ctx.beginPath();
+          ctx.arc(x, y, options.markerRadius || 4, 0, Math.PI * 2);
+          ctx.fillStyle = '#f43f5e';
+          ctx.fill();
+          ctx.strokeStyle = '#090d16';
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+        });
+
+        // Gestrichelte Schwellenwert-Linie
+        const threshY = Math.round(valToY(state.threshold)) + 0.5;
+        ctx.save();
+        ctx.strokeStyle = 'rgba(252, 211, 77, 0.85)';
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([6, 5]);
+        ctx.beginPath();
+        ctx.moveTo(pad.left, threshY);
+        ctx.lineTo(width - pad.right, threshY);
+        ctx.stroke();
+        ctx.restore();
+
+        ctx.restore(); // Ende Clipping
+      }
+
+      function drawChart() {
+        const rect = el.chartContainer.getBoundingClientRect();
+        if (rect.width === 0 || rect.height === 0) return;
+
+        const dpr = Math.min(window.devicePixelRatio || 1, 3);
+        const canvas = el.snoreCanvas;
+        canvas.width = Math.round(rect.width * dpr);
+        canvas.height = Math.round(rect.height * dpr);
+
+        const ctx = canvas.getContext('2d');
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        renderChartToContext(ctx, rect.width, rect.height);
+      }
+
+      window.addEventListener('resize', drawChart);
+
+      // Tooltip-Hilfsfunktionen
+      function hideChartTooltip() {
+        el.chartTooltip.classList.add('hidden');
+      }
+
+      function handleChartTap(clientX, clientY) {
+        const bounds = getFullTimeBounds();
+        if (!bounds || state.events.length === 0) {
+          hideChartTooltip();
+          return;
+        }
+        const rect = el.snoreCanvas.getBoundingClientRect();
+        const x = clientX - rect.left;
+        const plotW = rect.width - CHART_PAD.left - CHART_PAD.right;
+        if (x < CHART_PAD.left || x > rect.width - CHART_PAD.right) {
+          hideChartTooltip();
+          return;
+        }
+
+        const vStart = state.isZoomed && state.viewStartTs !== null ? state.viewStartTs : bounds.minTs;
+        const vEnd = state.isZoomed && state.viewEndTs !== null ? state.viewEndTs : bounds.maxTs;
+        const vSpan = Math.max(1, vEnd - vStart);
+
+        let closestEv = null;
+        let minDistPx = 28; // Touch-Radius
+
+        state.events.forEach((ev) => {
+          const midTs = (ev.startTs + ev.endTs) / 2;
+          const evX = CHART_PAD.left + ((midTs - vStart) / vSpan) * plotW;
+          const dist = Math.abs(evX - x);
+          if (dist < minDistPx) {
+            minDistPx = dist;
+            closestEv = { ev, evX };
+          }
+        });
+
+        if (!closestEv) {
+          hideChartTooltip();
+          return;
+        }
+
+        const { ev, evX } = closestEv;
+        el.tooltipTime.textContent = `${formatTimeHMS(ev.startTs)} (${ev.durationSec} s)`;
+        el.tooltipDetails.textContent = `Max: ${ev.peak} % • Ø ${ev.avg} %`;
+        el.chartTooltip.classList.remove('hidden');
+
+        const tipW = el.chartTooltip.offsetWidth || 150;
+        const left = Math.max(8, Math.min(rect.width - tipW - 8, evX - tipW / 2));
+        el.chartTooltip.style.left = `${left}px`;
+        el.chartTooltip.style.top = '10px';
+      }
+
+      // Touch-Interaktionen (Pinch-to-Zoom + 1-Finger Panning + Tap)
+      const touchState = {
+        mode: 'none', // 'pan' | 'pinch'
+        startX: 0,
+        lastX: 0,
+        moved: false,
+        lastPinchDist: 0
+      };
+
+      el.snoreCanvas.addEventListener('touchstart', (e) => {
+        if (e.touches.length === 2) {
+          e.preventDefault();
+          touchState.mode = 'pinch';
+          touchState.moved = true;
+          const dx = e.touches[0].clientX - e.touches[1].clientX;
+          const dy = e.touches[0].clientY - e.touches[1].clientY;
+          touchState.lastPinchDist = Math.hypot(dx, dy);
+        } else if (e.touches.length === 1) {
+          touchState.mode = 'pan';
+          touchState.startX = e.touches[0].clientX;
+          touchState.lastX = e.touches[0].clientX;
+          touchState.moved = false;
+        }
+      }, { passive: false });
+
+      el.snoreCanvas.addEventListener('touchmove', (e) => {
+        const rect = el.snoreCanvas.getBoundingClientRect();
+        const plotW = rect.width - CHART_PAD.left - CHART_PAD.right;
+
+        if (e.touches.length === 2 && touchState.mode === 'pinch') {
+          e.preventDefault();
+          const dx = e.touches[0].clientX - e.touches[1].clientX;
+          const dy = e.touches[0].clientY - e.touches[1].clientY;
+          const dist = Math.hypot(dx, dy);
+
+          if (touchState.lastPinchDist > 10 && dist > 10) {
+            const scale = dist / touchState.lastPinchDist;
+            const midClientX = (e.touches[0].clientX + e.touches[1].clientX) / 2;
+            const anchorRatio = Math.max(0, Math.min(1, (midClientX - rect.left - CHART_PAD.left) / plotW));
+            applyZoom(scale, anchorRatio);
+          }
+          touchState.lastPinchDist = dist;
+        } else if (e.touches.length === 1 && touchState.mode === 'pan') {
+          const curX = e.touches[0].clientX;
+          const deltaX = curX - touchState.lastX;
+          if (Math.abs(curX - touchState.startX) > 6) {
+            touchState.moved = true;
+          }
+          if (state.isZoomed) {
+            e.preventDefault();
+            applyPan(deltaX, plotW);
+          }
+          touchState.lastX = curX;
+        }
+      }, { passive: false });
+
+      el.snoreCanvas.addEventListener('touchend', (e) => {
+        if (touchState.mode === 'pan' && !touchState.moved && e.changedTouches.length === 1) {
+          handleChartTap(e.changedTouches[0].clientX, e.changedTouches[0].clientY);
+        }
+        if (e.touches.length === 0) {
+          touchState.mode = 'none';
+        }
+      });
+
+      // Desktop Maus-Interaktionen (Wheel-Zoom + Drag-Pan + Click)
+      let mouseDragging = false;
+      let mouseMoved = false;
+      let mouseLastX = 0;
+
+      el.snoreCanvas.addEventListener('wheel', (e) => {
+        if (state.dataPoints.length === 0) return;
+        e.preventDefault();
+        const rect = el.snoreCanvas.getBoundingClientRect();
+        const plotW = rect.width - CHART_PAD.left - CHART_PAD.right;
+        const anchorRatio = Math.max(0, Math.min(1, (e.clientX - rect.left - CHART_PAD.left) / plotW));
+        const zoomFactor = e.deltaY < 0 ? 1.25 : 0.8;
+        applyZoom(zoomFactor, anchorRatio);
+      }, { passive: false });
+
+      el.snoreCanvas.addEventListener('mousedown', (e) => {
+        mouseDragging = true;
+        mouseMoved = false;
+        mouseLastX = e.clientX;
+      });
+
+      window.addEventListener('mousemove', (e) => {
+        if (!mouseDragging) return;
+        const deltaX = e.clientX - mouseLastX;
+        if (Math.abs(deltaX) > 3) mouseMoved = true;
+        if (state.isZoomed) {
+          const rect = el.snoreCanvas.getBoundingClientRect();
+          const plotW = rect.width - CHART_PAD.left - CHART_PAD.right;
+          applyPan(deltaX, plotW);
+        }
+        mouseLastX = e.clientX;
+      });
+
+      window.addEventListener('mouseup', (e) => {
+        if (mouseDragging && !mouseMoved) {
+          const rect = el.snoreCanvas.getBoundingClientRect();
+          if (e.clientX >= rect.left && e.clientX <= rect.right && e.clientY >= rect.top && e.clientY <= rect.bottom) {
+            handleChartTap(e.clientX, e.clientY);
+          }
+        }
+        mouseDragging = false;
+      });
+
+      el.zoomInBtn.addEventListener('click', () => applyZoom(1.6, 0.5));
+      el.zoomOutBtn.addEventListener('click', () => applyZoom(0.625, 0.5));
+      el.zoomResetBtn.addEventListener('click', () => resetZoom());
+
+      // ---------------------------------------------------------------------
+      // 6. AUDIO-ÜBERWACHUNG & SCHNARCH-DETEKTION
       // ---------------------------------------------------------------------
       function detectSupportedMimeType() {
         const candidates = [
@@ -679,9 +1105,7 @@
         ];
         if (typeof MediaRecorder === 'undefined') return { mime: '', ext: 'webm' };
         for (const c of candidates) {
-          if (MediaRecorder.isTypeSupported(c.mime)) {
-            return c;
-          }
+          if (MediaRecorder.isTypeSupported(c.mime)) return c;
         }
         return { mime: '', ext: 'webm' };
       }
@@ -689,30 +1113,24 @@
       async function startMonitoring() {
         hideErrorBanner();
         if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-          showErrorBanner(
-            'Mikrofon nicht verfügbar',
-            'Dein Browser unterstützt getUserMedia nicht oder die Seite wird nicht über HTTPS ausgeführt.'
-          );
+          showErrorBanner('Mikrofon nicht verfügbar', 'Bitte öffne diese Seite über HTTPS (z. B. GitHub Pages) in Chrome.');
           return;
         }
 
         try {
           state.mediaStream = await navigator.mediaDevices.getUserMedia({
-            audio: {
-              echoCancellation: false,
-              noiseSuppression: false,
-              autoGainControl: false
-            }
+            audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }
           });
         } catch (err) {
-          const msg = err.name === 'NotAllowedError'
-            ? 'Der Mikrofonzugriff wurde verweigert. Bitte erlaube das Mikrofon in den Browser-Einstellungen für diese Seite.'
-            : `Mikrofon konnte nicht gestartet werden: ${err.message}`;
-          showErrorBanner('Mikrofon-Fehler', msg);
+          showErrorBanner(
+            'Mikrofon-Fehler',
+            err.name === 'NotAllowedError'
+              ? 'Mikrofonzugriff wurde verweigert. Bitte erlaube das Mikrofon in den Chrome-Website-Einstellungen.'
+              : `Fehler beim Starten des Mikrofons: ${err.message}`
+          );
           return;
         }
 
-        // AudioContext & AnalyserNode
         const AudioCtx = window.AudioContext || window.webkitAudioContext;
         state.audioContext = new AudioCtx();
         const source = state.audioContext.createMediaStreamSource(state.mediaStream);
@@ -721,41 +1139,47 @@
         state.analyser.smoothingTimeConstant = 0.6;
         source.connect(state.analyser);
 
-        const formatInfo = detectSupportedMimeType();
-        state.mimeType = formatInfo.mime;
-        state.fileExtension = formatInfo.ext;
+        const fmt = detectSupportedMimeType();
+        state.mimeType = fmt.mime;
+        state.fileExtension = fmt.ext;
 
         state.isMonitoring = true;
-        state.sessionStartTime = Date.now();
+        if (!state.sessionStartTs) state.sessionStartTs = Date.now();
         await requestWakeLock();
         updateMonitoringUI(true);
         showToast('Nachtüberwachung gestartet', 'success');
 
-        // Starte Live-Analyse-Loop
         analyzeLoop();
 
-        // Speichere alle 2 Sekunden einen Datenpunkt fürs Diagramm
+        // Alle 2 Sekunden Zeitreihen-Punkt loggen
         state.sampleIntervalId = setInterval(() => {
           if (!state.isMonitoring) return;
-          const now = new Date();
+          const nowTs = Date.now();
           const val = Math.round(state.latestIntensity);
-          state.chartPoints.push({
-            time: formatTimeHMS(now),
-            value: val,
-            isSnore: val >= state.threshold
-          });
+          state.dataPoints.push({ ts: nowTs, val, isSnore: val >= state.threshold });
+          state.sessionEndTs = nowTs;
+
           if (val > state.maxIntensityOverall) {
             state.maxIntensityOverall = val;
-            el.kpiMaxIntensity.textContent = val;
+            el.kpiMaxIntensity.textContent = `${val} %`;
           }
-          updateChart();
+
+          // Wenn nicht hineingezoomt, immer den gesamten Zeitraum anzeigen
+          if (!state.isZoomed) {
+            const b = getFullTimeBounds();
+            if (b) {
+              state.viewStartTs = b.minTs;
+              state.viewEndTs = b.maxTs;
+            }
+          }
+          updateExportButtonState();
+          drawChart();
         }, 2000);
 
-        // Aktualisiere Überwachungsdauer jede Sekunde
         state.timerIntervalId = setInterval(() => {
-          if (!state.isMonitoring || !state.sessionStartTime) return;
-          const elapsedSec = Math.floor((Date.now() - state.sessionStartTime) / 1000);
-          el.kpiDuration.textContent = formatDurationHMS(elapsedSec);
+          if (!state.isMonitoring || !state.sessionStartTs) return;
+          const sec = Math.floor((Date.now() - state.sessionStartTs) / 1000);
+          el.kpiDuration.textContent = formatDurationHMS(sec);
         }, 1000);
       }
 
@@ -766,9 +1190,7 @@
         if (state.timerIntervalId) clearInterval(state.timerIntervalId);
         if (state.cooldownTimer) clearTimeout(state.cooldownTimer);
 
-        if (state.isSnoring) {
-          finishSnoreEvent();
-        }
+        if (state.isSnoring) finishSnoreEvent();
 
         if (state.mediaStream) {
           state.mediaStream.getTracks().forEach((t) => t.stop());
@@ -794,30 +1216,18 @@
         state.analyser.getByteFrequencyData(freqData);
 
         let intensity = 0;
-
         if (state.useFreqFilter && state.audioContext) {
-          // Schnarch-Frequenzband: ca. 80 Hz – 500 Hz
-          const sampleRate = state.audioContext.sampleRate;
-          const binHz = sampleRate / state.analyser.fftSize;
+          const binHz = state.audioContext.sampleRate / state.analyser.fftSize;
           const startBin = Math.max(1, Math.floor(80 / binHz));
           const endBin = Math.min(bufferLength - 1, Math.ceil(500 / binHz));
-
           let sum = 0;
           let count = 0;
-          for (let i = startBin; i <= endBin; i++) {
-            sum += freqData[i];
-            count++;
-          }
-          const avg = count > 0 ? sum / count : 0;
-          intensity = Math.min(100, (avg / 255) * 145);
+          for (let i = startBin; i <= endBin; i++) { sum += freqData[i]; count++; }
+          intensity = Math.min(100, ((count > 0 ? sum / count : 0) / 255) * 145);
         } else {
-          // Gesamtes Frequenzspektrum
           let sum = 0;
-          for (let i = 0; i < bufferLength; i++) {
-            sum += freqData[i];
-          }
-          const avg = sum / bufferLength;
-          intensity = Math.min(100, (avg / 255) * 180);
+          for (let i = 0; i < bufferLength; i++) sum += freqData[i];
+          intensity = Math.min(100, ((sum / bufferLength) / 255) * 180);
         }
 
         state.latestIntensity = intensity;
@@ -825,12 +1235,10 @@
         el.liveLevelValue.textContent = rounded;
         el.liveLevelBar.style.width = `${rounded}%`;
 
-        // Schwellenwert-Prüfung
         if (intensity >= state.threshold) {
           if (!state.isSnoring) {
             beginSnoreEvent(intensity);
           } else {
-            // Laufendes Event aktualisieren & Cooldown zurücksetzen
             state.currentEventPeak = Math.max(state.currentEventPeak, intensity);
             state.currentEventSum += intensity;
             state.currentEventSamples++;
@@ -840,10 +1248,7 @@
             }
           }
         } else if (state.isSnoring && !state.cooldownTimer) {
-          // Pegel unter Schwelle -> Cooldown starten
-          state.cooldownTimer = setTimeout(() => {
-            finishSnoreEvent();
-          }, state.cooldownSec * 1000);
+          state.cooldownTimer = setTimeout(finishSnoreEvent, state.cooldownSec * 1000);
         }
 
         state.rafId = requestAnimationFrame(analyzeLoop);
@@ -851,22 +1256,18 @@
 
       function beginSnoreEvent(initialIntensity) {
         state.isSnoring = true;
-        state.currentEventStart = new Date();
+        state.currentEventStartTs = Date.now();
         state.currentEventPeak = initialIntensity;
         state.currentEventSum = initialIntensity;
         state.currentEventSamples = 1;
         state.recordedChunks = [];
-
         el.snoreActiveBadge.classList.remove('hidden');
 
-        // MediaRecorder starten
         try {
-          const options = state.mimeType ? { mimeType: state.mimeType } : undefined;
-          state.mediaRecorder = new MediaRecorder(state.mediaStream, options);
+          const opts = state.mimeType ? { mimeType: state.mimeType } : undefined;
+          state.mediaRecorder = new MediaRecorder(state.mediaStream, opts);
           state.mediaRecorder.ondataavailable = (e) => {
-            if (e.data && e.data.size > 0) {
-              state.recordedChunks.push(e.data);
-            }
+            if (e.data && e.data.size > 0) state.recordedChunks.push(e.data);
           };
           state.mediaRecorder.start(250);
         } catch (err) {
@@ -883,36 +1284,35 @@
         }
         el.snoreActiveBadge.classList.add('hidden');
 
-        const startDate = state.currentEventStart || new Date();
-        const rawDurationSec = (Date.now() - startDate.getTime()) / 1000;
-        // Cooldown-Zeit abziehen, aber mindestens 0.5s lassen
-        const effectiveDuration = Math.max(0.5, rawDurationSec - state.cooldownSec * 0.5);
+        const startTs = state.currentEventStartTs || Date.now();
+        const endTs = Date.now();
+        const rawSec = (endTs - startTs) / 1000;
+        const durationSec = Number(Math.max(0.5, rawSec - state.cooldownSec * 0.4).toFixed(1));
         const peak = Math.round(state.currentEventPeak);
         const avg = Math.round(state.currentEventSum / Math.max(1, state.currentEventSamples));
 
-        const finalizeRecorder = () => {
-          if (effectiveDuration < state.minDurationSec) {
-            // Zu kurz -> verwerfen
+        const finalize = () => {
+          if (durationSec < state.minDurationSec) {
             state.recordedChunks = [];
             return;
           }
-
           const blob = new Blob(state.recordedChunks, { type: state.mimeType || 'audio/webm' });
           const audioUrl = URL.createObjectURL(blob);
-          const filename = `schnarchen_${formatFilenameTimestamp(startDate)}.${state.fileExtension}`;
+          const idxStr = pad2(state.events.length + 1);
+          const filename = `${idxStr}_${formatFilenameHMS(startTs)}_${Math.round(durationSec)}s.${state.fileExtension}`;
 
-          const eventObj = {
+          addSnoreEvent({
             id: Date.now() + Math.random(),
-            startDate,
-            timeStr: formatTimeHMS(startDate),
-            durationSec: Number(effectiveDuration.toFixed(1)),
+            startTs,
+            endTs: startTs + durationSec * 1000,
+            durationSec,
             peak,
             avg,
+            blob,
             audioUrl,
-            filename
-          };
-
-          addSnoreEvent(eventObj);
+            filename,
+            ext: state.fileExtension
+          });
 
           if (state.autoDownload) {
             triggerDownload(audioUrl, filename);
@@ -920,23 +1320,23 @@
         };
 
         if (state.mediaRecorder && state.mediaRecorder.state !== 'inactive') {
-          state.mediaRecorder.onstop = finalizeRecorder;
+          state.mediaRecorder.onstop = finalize;
           state.mediaRecorder.stop();
         } else {
-          finalizeRecorder();
+          finalize();
         }
       }
 
       // ---------------------------------------------------------------------
-      // 7. EVENT-LISTE, KPIs & DOWNLOADS
+      // 7. EVENT-LISTE & KPIs
       // ---------------------------------------------------------------------
-      function addSnoreEvent(eventObj) {
-        state.events.unshift(eventObj);
-        if (eventObj.peak > state.maxIntensityOverall) {
-          state.maxIntensityOverall = eventObj.peak;
-        }
+      function addSnoreEvent(ev) {
+        state.events.unshift(ev);
+        if (ev.peak > state.maxIntensityOverall) state.maxIntensityOverall = ev.peak;
         updateKPIs();
+        updateExportButtonState();
         renderEventList();
+        drawChart();
       }
 
       function deleteSnoreEvent(id) {
@@ -945,19 +1345,24 @@
           URL.revokeObjectURL(state.events[idx].audioUrl);
           state.events.splice(idx, 1);
           updateKPIs();
+          updateExportButtonState();
           renderEventList();
+          drawChart();
         }
       }
 
       function updateKPIs() {
         const count = state.events.length;
-        const totalSnoreSec = state.events.reduce((acc, e) => acc + e.durationSec, 0);
+        const totalSec = state.events.reduce((acc, e) => acc + e.durationSec, 0);
         el.kpiCount.textContent = count;
-        el.kpiSnoreTotal.textContent = totalSnoreSec >= 60
-          ? `${(totalSnoreSec / 60).toFixed(1)} min`
-          : `${totalSnoreSec.toFixed(1)} s`;
-        el.kpiMaxIntensity.textContent = state.maxIntensityOverall;
+        el.kpiSnoreTotal.textContent = totalSec >= 60 ? `${(totalSec / 60).toFixed(1)} min` : `${totalSec.toFixed(1)} s`;
+        el.kpiMaxIntensity.textContent = `${state.maxIntensityOverall} %`;
         el.oledEventCounter.textContent = `${count} Schnarch-Event${count === 1 ? '' : 's'}`;
+      }
+
+      function updateExportButtonState() {
+        const hasData = state.dataPoints.length > 0 || state.events.length > 0;
+        el.exportZipBtn.disabled = !hasData;
       }
 
       function renderEventList() {
@@ -974,12 +1379,15 @@
             <div class="flex items-center justify-between gap-2">
               <div class="flex items-center gap-2.5">
                 <span class="w-2.5 h-2.5 rounded-full bg-rose-500"></span>
-                <span class="font-mono text-sm font-semibold text-slate-100">${ev.timeStr}</span>
+                <span class="font-mono text-sm font-semibold text-slate-100">${formatTimeHMS(ev.startTs)}</span>
                 <span class="px-2 py-0.5 rounded-lg bg-card border border-borderSubtle text-xs text-amber-300 font-medium">${ev.durationSec} s</span>
               </div>
               <div class="text-xs text-slate-400">
-                Max: <span class="text-rose-400 font-semibold">${ev.peak}</span> &bull; Ø ${ev.avg}
+                Max: <span class="text-rose-400 font-semibold">${ev.peak} %</span> &bull; Ø ${ev.avg} %
               </div>
+            </div>
+            <div class="w-full h-1.5 rounded-full bg-card overflow-hidden">
+              <div class="h-full rounded-full bg-gradient-to-r from-indigo-500 to-rose-500" style="width: ${ev.peak}%"></div>
             </div>
             <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
               <audio controls src="${ev.audioUrl}" class="w-full flex-1 rounded-xl"></audio>
@@ -989,10 +1397,9 @@
                   <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
                     <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/>
                   </svg>
-                  <span>Download</span>
+                  <span>Audio</span>
                 </button>
-                <button data-delete="${ev.id}"
-                        aria-label="Event löschen"
+                <button data-delete="${ev.id}" aria-label="Event löschen"
                         class="p-2.5 rounded-xl bg-card hover:bg-rose-950/60 border border-borderSubtle hover:border-rose-500/40 text-slate-400 hover:text-rose-400 transition active:scale-95">
                   <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
                     <path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/>
@@ -1006,7 +1413,6 @@
             triggerDownload(ev.audioUrl, ev.filename);
             showToast(`Gespeichert: ${ev.filename}`, 'success');
           });
-
           card.querySelector(`[data-delete="${ev.id}"]`).addEventListener('click', () => {
             deleteSnoreEvent(ev.id);
           });
@@ -1024,44 +1430,279 @@
         a.remove();
       }
 
-      function exportCsv() {
-        if (state.events.length === 0) {
-          showToast('Keine Events zum Exportieren vorhanden.', 'warning');
-          return;
+      // ---------------------------------------------------------------------
+      // 8. PURE-JS ZIP-GENERATOR (PKZIP STORE + CRC32, OFFLINE-FÄHIG)
+      // ---------------------------------------------------------------------
+      const CRC32_TABLE = (() => {
+        const table = new Uint32Array(256);
+        for (let i = 0; i < 256; i++) {
+          let c = i;
+          for (let k = 0; k < 8; k++) {
+            c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+          }
+          table[i] = c >>> 0;
         }
-        const header = 'Startzeit;Dauer_Sekunden;Max_Intensitaet;Durchschnitt_Intensitaet;Dateiname\n';
-        const rows = state.events
-          .slice()
-          .reverse()
-          .map((e) => `${e.timeStr};${e.durationSec};${e.peak};${e.avg};${e.filename}`)
-          .join('\n');
-        const blob = new Blob([header + rows], { type: 'text/csv;charset=utf-8;' });
-        const url = URL.createObjectURL(blob);
-        triggerDownload(url, 'schnarch_log.csv');
-        setTimeout(() => URL.revokeObjectURL(url), 5000);
-        showToast('CSV-Log heruntergeladen (schnarch_log.csv)', 'success');
+        return table;
+      })();
+
+      function crc32(bytes) {
+        let crc = 0xffffffff;
+        for (let i = 0; i < bytes.length; i++) {
+          crc = CRC32_TABLE[(crc ^ bytes[i]) & 0xff] ^ (crc >>> 8);
+        }
+        return (crc ^ 0xffffffff) >>> 0;
       }
 
+      function buildZipBlob(files) {
+        // files: Array<{ name: string, data: Uint8Array }>
+        const encoder = new TextEncoder();
+        const localParts = [];
+        const centralParts = [];
+        let offset = 0;
+
+        const now = new Date();
+        const dosTime = ((now.getHours() & 0x1f) << 11) | ((now.getMinutes() & 0x3f) << 5) | ((now.getSeconds() >> 1) & 0x1f);
+        const dosDate = (((Math.max(1980, now.getFullYear()) - 1980) & 0x7f) << 9) | (((now.getMonth() + 1) & 0x0f) << 5) | (now.getDate() & 0x1f);
+
+        for (const file of files) {
+          const nameBytes = encoder.encode(file.name);
+          const dataBytes = file.data;
+          const checksum = crc32(dataBytes);
+          const size = dataBytes.length;
+
+          // Local File Header (30 bytes + name)
+          const lfh = new ArrayBuffer(30 + nameBytes.length);
+          const lv = new DataView(lfh);
+          lv.setUint32(0, 0x04034b50, true);
+          lv.setUint16(4, 20, true);
+          lv.setUint16(6, 0x0800, true); // UTF-8 Flag
+          lv.setUint16(8, 0, true);      // STORE (keine Kompression)
+          lv.setUint16(10, dosTime, true);
+          lv.setUint16(12, dosDate, true);
+          lv.setUint32(14, checksum, true);
+          lv.setUint32(18, size, true);
+          lv.setUint32(22, size, true);
+          lv.setUint16(26, nameBytes.length, true);
+          lv.setUint16(28, 0, true);
+          new Uint8Array(lfh, 30).set(nameBytes);
+
+          localParts.push(new Uint8Array(lfh), dataBytes);
+
+          // Central Directory Header (46 bytes + name)
+          const cdh = new ArrayBuffer(46 + nameBytes.length);
+          const cv = new DataView(cdh);
+          cv.setUint32(0, 0x02014b50, true);
+          cv.setUint16(4, 20, true);
+          cv.setUint16(6, 20, true);
+          cv.setUint16(8, 0x0800, true);
+          cv.setUint16(10, 0, true);
+          cv.setUint16(12, dosTime, true);
+          cv.setUint16(14, dosDate, true);
+          cv.setUint32(16, checksum, true);
+          cv.setUint32(20, size, true);
+          cv.setUint32(24, size, true);
+          cv.setUint16(28, nameBytes.length, true);
+          cv.setUint16(30, 0, true);
+          cv.setUint16(32, 0, true);
+          cv.setUint16(34, 0, true);
+          cv.setUint16(36, 0, true);
+          cv.setUint32(38, 0, true);
+          cv.setUint32(42, offset, true);
+          new Uint8Array(cdh, 46).set(nameBytes);
+
+          centralParts.push(new Uint8Array(cdh));
+          offset += 30 + nameBytes.length + size;
+        }
+
+        const cdSize = centralParts.reduce((s, p) => s + p.length, 0);
+        const eocd = new ArrayBuffer(22);
+        const ev = new DataView(eocd);
+        ev.setUint32(0, 0x06054b50, true);
+        ev.setUint16(4, 0, true);
+        ev.setUint16(6, 0, true);
+        ev.setUint16(8, files.length, true);
+        ev.setUint16(10, files.length, true);
+        ev.setUint32(12, cdSize, true);
+        ev.setUint32(16, offset, true);
+        ev.setUint16(20, 0, true);
+
+        return new Blob([...localParts, ...centralParts, new Uint8Array(eocd)], { type: 'application/zip' });
+      }
+
+      // Hochauflösendes PNG (1600x800) für den ZIP-Export generieren
+      function generateHighResChartPngBlob() {
+        return new Promise((resolve) => {
+          const W = 1600;
+          const H = 800;
+          const off = document.createElement('canvas');
+          off.width = W;
+          off.height = H;
+          const ctx = off.getContext('2d');
+
+          // Gesamthintergrund
+          ctx.fillStyle = '#090d16';
+          ctx.fillRect(0, 0, W, H);
+
+          // Titel & Metadaten oben
+          const bounds = getFullTimeBounds();
+          const rangeText = bounds
+            ? `${formatDateDE(bounds.minTs)} • ${formatTimeHM(bounds.minTs)} – ${formatTimeHM(bounds.maxTs)} Uhr`
+            : 'Keine Zeitdaten';
+
+          ctx.fillStyle = '#f1f5f9';
+          ctx.font = 'bold 34px Inter, sans-serif';
+          ctx.textAlign = 'left';
+          ctx.fillText('Schnarch-Tracker – Gesamtauswertung', 56, 66);
+
+          ctx.fillStyle = '#94a3b8';
+          ctx.font = '20px Inter, sans-serif';
+          ctx.fillText(rangeText, 56, 102);
+
+          // KPI-Zeile rechts oben
+          const totalSnoreSec = state.events.reduce((a, e) => a + e.durationSec, 0);
+          const snoreDurStr = totalSnoreSec >= 60 ? `${(totalSnoreSec / 60).toFixed(1)} min` : `${totalSnoreSec.toFixed(1)} s`;
+          ctx.textAlign = 'right';
+          ctx.fillStyle = '#cbd5e1';
+          ctx.font = '600 20px Inter, sans-serif';
+          ctx.fillText(
+            `Events: ${state.events.length}   |   Schnarchdauer: ${snoreDurStr}   |   Max: ${state.maxIntensityOverall} %   |   Schwelle: ${state.threshold} %`,
+            W - 56,
+            82
+          );
+
+          // Diagramm-Bereich
+          ctx.save();
+          ctx.translate(0, 128);
+          renderChartToContext(ctx, W, H - 148, {
+            forceFull: true,
+            bgColor: '#0d1320',
+            pad: { top: 36, right: 56, bottom: 58, left: 76 },
+            fontSize: 18,
+            lineWidth: 3,
+            markerRadius: 7,
+            xTicks: 10
+          });
+          ctx.restore();
+
+          off.toBlob((blob) => resolve(blob), 'image/png');
+        });
+      }
+
+      async function exportCompleteSessionZip() {
+        if (state.dataPoints.length === 0 && state.events.length === 0) return;
+
+        el.exportZipBtn.disabled = true;
+        el.exportZipBtnText.textContent = 'Erstelle ZIP-Archiv...';
+
+        try {
+          const encoder = new TextEncoder();
+          const zipFiles = [];
+
+          // 1. Hochauflösendes Diagramm (PNG)
+          const pngBlob = await generateHighResChartPngBlob();
+          if (pngBlob) {
+            zipFiles.push({
+              name: 'diagramm_gesamt.png',
+              data: new Uint8Array(await pngBlob.arrayBuffer())
+            });
+          }
+
+          // Chronologisch sortierte Events für Export
+          const chronoEvents = state.events.slice().reverse();
+
+          // 2. Alle Audiodateien in audio/
+          const csvRows = ['Nr;Startzeit;Endzeit;Dauer_Sekunden;Max_Intensitaet;Durchschnitt_Intensitaet;Dateiname'];
+          for (let i = 0; i < chronoEvents.length; i++) {
+            const ev = chronoEvents[i];
+            const cleanName = `${pad2(i + 1)}_${formatFilenameHMS(ev.startTs)}_${Math.round(ev.durationSec)}s.${ev.ext || 'webm'}`;
+            const audioPath = `audio/${cleanName}`;
+
+            if (ev.blob) {
+              zipFiles.push({
+                name: audioPath,
+                data: new Uint8Array(await ev.blob.arrayBuffer())
+              });
+            }
+
+            csvRows.push(
+              `${i + 1};${formatTimeHMS(ev.startTs)};${formatTimeHMS(ev.endTs)};${ev.durationSec};${ev.peak};${ev.avg};${audioPath}`
+            );
+          }
+
+          // 3. ereignisse.csv (mit UTF-8 BOM für Excel)
+          const csvContent = '\uFEFF' + csvRows.join('\n');
+          zipFiles.push({
+            name: 'ereignisse.csv',
+            data: encoder.encode(csvContent)
+          });
+
+          // 4. messung_daten.json
+          const jsonPayload = {
+            exportedAt: new Date().toISOString(),
+            sessionStart: state.sessionStartTs ? new Date(state.sessionStartTs).toISOString() : null,
+            sessionEnd: state.sessionEndTs ? new Date(state.sessionEndTs).toISOString() : null,
+            settings: {
+              threshold: state.threshold,
+              minDurationSec: state.minDurationSec,
+              cooldownSec: state.cooldownSec,
+              useFreqFilter: state.useFreqFilter
+            },
+            summary: {
+              eventCount: chronoEvents.length,
+              totalSnoreSec: Number(chronoEvents.reduce((a, e) => a + e.durationSec, 0).toFixed(1)),
+              maxIntensity: state.maxIntensityOverall
+            },
+            events: chronoEvents.map((e, i) => ({
+              nr: i + 1,
+              startTs: e.startTs,
+              endTs: e.endTs,
+              durationSec: e.durationSec,
+              peak: e.peak,
+              avg: e.avg,
+              file: `audio/${pad2(i + 1)}_${formatFilenameHMS(e.startTs)}_${Math.round(e.durationSec)}s.${e.ext || 'webm'}`
+            })),
+            dataPoints: state.dataPoints
+          };
+          zipFiles.push({
+            name: 'messung_daten.json',
+            data: encoder.encode(JSON.stringify(jsonPayload, null, 2))
+          });
+
+          const zipBlob = buildZipBlob(zipFiles);
+          const zipUrl = URL.createObjectURL(zipBlob);
+          const zipFilename = `schnarch-messung_${formatFilenameDateHM(state.sessionStartTs || Date.now())}.zip`;
+          triggerDownload(zipUrl, zipFilename);
+          setTimeout(() => URL.revokeObjectURL(zipUrl), 10000);
+
+          showToast(`ZIP gespeichert: Grafik, ${chronoEvents.length} Audios, CSV & JSON`, 'success');
+        } catch (err) {
+          console.error('ZIP-Export Fehler:', err);
+          showToast('Fehler beim Erstellen des ZIP-Archivs', 'error');
+        } finally {
+          el.exportZipBtnText.textContent = 'Komplette Messung speichern (.zip)';
+          updateExportButtonState();
+        }
+      }
+
+      el.exportZipBtn.addEventListener('click', exportCompleteSessionZip);
+
       // ---------------------------------------------------------------------
-      // 8. DEMO-MODUS (Synthetisches WAV-Audio + Beispiel-Verlauf)
+      // 9. DEMO-DATEN (7 STUNDEN NACHT + ECHTE SYNTHETISCHE WAV-BLOBS)
       // ---------------------------------------------------------------------
-      function createDemoSnoreWavBlob(durationSec = 2.0) {
+      function createDemoSnoreWavBlob(durationSec = 2.5, pitchHz = 115) {
         const sampleRate = 16000;
         const numSamples = Math.floor(sampleRate * durationSec);
         const buffer = new ArrayBuffer(44 + numSamples * 2);
         const view = new DataView(buffer);
 
-        const writeStr = (offset, str) => {
-          for (let i = 0; i < str.length; i++) view.setUint8(offset + i, str.charCodeAt(i));
-        };
-
+        const writeStr = (off, s) => { for (let i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i)); };
         writeStr(0, 'RIFF');
         view.setUint32(4, 36 + numSamples * 2, true);
         writeStr(8, 'WAVE');
         writeStr(12, 'fmt ');
         view.setUint32(16, 16, true);
-        view.setUint16(20, 1, true); // PCM
-        view.setUint16(22, 1, true); // Mono
+        view.setUint16(20, 1, true);
+        view.setUint16(22, 1, true);
         view.setUint32(24, sampleRate, true);
         view.setUint32(28, sampleRate * 2, true);
         view.setUint16(32, 2, true);
@@ -1069,90 +1710,147 @@
         writeStr(36, 'data');
         view.setUint32(40, numSamples * 2, true);
 
-        // Tiefes, moduliertes Brummen (ähnlich Schnarch-Frequenz 110-220 Hz)
         for (let i = 0; i < numSamples; i++) {
           const t = i / sampleRate;
-          const env = Math.sin(Math.PI * (t / durationSec));
-          const rumble = Math.sin(2 * Math.PI * 115 * t) * 0.5 +
-                         Math.sin(2 * Math.PI * 230 * t) * 0.25 +
-                         (Math.random() * 2 - 1) * 0.15;
-          const sample = Math.max(-1, Math.min(1, rumble * env * 0.6));
+          const breathEnv = Math.pow(Math.sin(Math.PI * ((t % 1.25) / 1.25)), 1.5);
+          const tone = Math.sin(2 * Math.PI * pitchHz * t) * 0.5 +
+                       Math.sin(2 * Math.PI * (pitchHz * 2.02) * t) * 0.25 +
+                       (Math.random() * 2 - 1) * 0.18;
+          const sample = Math.max(-1, Math.min(1, tone * breathEnv * 0.65));
           view.setInt16(44 + i * 2, sample * 0x7fff, true);
         }
-
         return new Blob([buffer], { type: 'audio/wav' });
       }
 
       function loadDemoData() {
-        // Alte Demo-URLs freigeben
-        state.events.forEach((e) => URL.revokeObjectURL(e.audioUrl));
-        state.events = [];
-        state.chartPoints = [];
-        state.maxIntensityOverall = 0;
+        clearAllData(true);
 
-        const baseTime = new Date();
-        baseTime.setHours(1, 15, 0, 0);
+        const start = new Date();
+        start.setDate(start.getDate() - 1);
+        start.setHours(23, 0, 0, 0);
+        const startTs = start.getTime();
+        const totalMinutes = 420; // 7 Stunden (23:00 – 06:00)
 
-        const snoreIndices = [12, 13, 14, 28, 29, 30, 31, 46, 47, 54, 55, 56];
-
-        for (let i = 0; i < 65; i++) {
-          const ptDate = new Date(baseTime.getTime() + i * 3 * 60 * 1000); // alle 3 Min
-          const isSnore = snoreIndices.includes(i);
-          const value = isSnore
-            ? Math.floor(45 + Math.random() * 42)
-            : Math.floor(6 + Math.random() * 14);
-
-          if (value > state.maxIntensityOverall) state.maxIntensityOverall = value;
-          state.chartPoints.push({
-            time: formatTimeHMS(ptDate),
-            value,
-            isSnore
-          });
-        }
-
-        const demoEventsConfig = [
-          { offsetMin: 36, duration: 4.2, peak: 72, avg: 54 },
-          { offsetMin: 84, duration: 8.5, peak: 86, avg: 63 },
-          { offsetMin: 138, duration: 3.1, peak: 58, avg: 44 },
-          { offsetMin: 162, duration: 6.4, peak: 79, avg: 61 }
+        const demoEventsSpec = [
+          { min: 48,  dur: 14.5, peak: 62, avg: 46, pitch: 110 },
+          { min: 115, dur: 22.0, peak: 78, avg: 58, pitch: 105 },
+          { min: 132, dur: 11.2, peak: 54, avg: 41, pitch: 120 },
+          { min: 210, dur: 34.8, peak: 89, avg: 67, pitch: 98  },
+          { min: 285, dur: 18.4, peak: 71, avg: 52, pitch: 115 },
+          { min: 355, dur: 26.5, peak: 83, avg: 61, pitch: 108 }
         ];
 
-        demoEventsConfig.forEach((cfg) => {
-          const d = new Date(baseTime.getTime() + cfg.offsetMin * 60 * 1000);
-          const wavBlob = createDemoSnoreWavBlob(2.2);
-          const url = URL.createObjectURL(wavBlob);
+        // Kontinuierliche Messpunkte (alle 2 Minuten)
+        for (let m = 0; m <= totalMinutes; m += 2) {
+          const ts = startTs + m * 60 * 1000;
+          let val = Math.round(5 + Math.random() * 11);
+          let isSnore = false;
+
+          for (const ev of demoEventsSpec) {
+            if (Math.abs(m - ev.min) <= 1) {
+              val = ev.peak;
+              isSnore = true;
+            } else if (Math.abs(m - ev.min) <= 3) {
+              val = Math.max(val, Math.round(ev.avg * 0.85));
+            }
+          }
+
+          if (val > state.maxIntensityOverall) state.maxIntensityOverall = val;
+          state.dataPoints.push({ ts, val, isSnore });
+        }
+
+        // Events & echte WAV-Audios erzeugen
+        demoEventsSpec.forEach((spec, idx) => {
+          const evStart = startTs + spec.min * 60 * 1000;
+          const evEnd = evStart + spec.dur * 1000;
+          const wavBlob = createDemoSnoreWavBlob(2.5, spec.pitch);
+          const audioUrl = URL.createObjectURL(wavBlob);
+          const filename = `${pad2(idx + 1)}_${formatFilenameHMS(evStart)}_${Math.round(spec.dur)}s.wav`;
+
           state.events.unshift({
-            id: Date.now() + Math.random(),
-            startDate: d,
-            timeStr: formatTimeHMS(d),
-            durationSec: cfg.duration,
-            peak: cfg.peak,
-            avg: cfg.avg,
-            audioUrl: url,
-            filename: `schnarchen_${formatFilenameTimestamp(d)}.wav`
+            id: Date.now() + Math.random() + idx,
+            startTs: evStart,
+            endTs: evEnd,
+            durationSec: spec.dur,
+            peak: spec.peak,
+            avg: spec.avg,
+            blob: wavBlob,
+            audioUrl,
+            filename,
+            ext: 'wav'
           });
         });
 
-        el.kpiDuration.textContent = '03:15:00';
+        state.sessionStartTs = startTs;
+        state.sessionEndTs = startTs + totalMinutes * 60 * 1000;
+        el.kpiDuration.textContent = '07:00:00';
+
         updateKPIs();
-        updateChart();
+        updateExportButtonState();
         renderEventList();
-        showToast('Demo-Daten geladen (inkl. Test-Audio)', 'info');
+        resetZoom(true);
+        showToast('7h Demo-Nacht inkl. Audio-Aufnahmen geladen', 'info');
       }
 
       // ---------------------------------------------------------------------
-      // 9. UI-UPDATES & EVENT LISTENER
+      // 10. OLED-NACHTMODUS (MIT BURN-IN-SCHUTZ & DOPPELTIPPEN)
+      // ---------------------------------------------------------------------
+      let oledShiftInterval = null;
+      let lastOledTapTs = 0;
+
+      function updateOledClock() {
+        const now = new Date();
+        el.oledClock.textContent = `${pad2(now.getHours())}:${pad2(now.getMinutes())}`;
+      }
+      setInterval(updateOledClock, 1000);
+      updateOledClock();
+
+      function enterOledMode() {
+        el.oledOverlay.classList.remove('hidden');
+        el.oledOverlay.classList.add('flex');
+        oledShiftInterval = setInterval(() => {
+          const x = Math.round((Math.random() - 0.5) * 40);
+          const y = Math.round((Math.random() - 0.5) * 60);
+          el.oledMovableBlock.style.transform = `translate(${x}px, ${y}px)`;
+        }, 30000);
+      }
+
+      function exitOledMode() {
+        el.oledOverlay.classList.add('hidden');
+        el.oledOverlay.classList.remove('flex');
+        if (oledShiftInterval) {
+          clearInterval(oledShiftInterval);
+          oledShiftInterval = null;
+        }
+        el.oledMovableBlock.style.transform = 'translate(0, 0)';
+      }
+
+      el.oledModeBtn.addEventListener('click', enterOledMode);
+      el.oledExitBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        exitOledMode();
+      });
+      el.oledOverlay.addEventListener('click', () => {
+        const now = Date.now();
+        if (now - lastOledTapTs < 350) {
+          exitOledMode();
+        }
+        lastOledTapTs = now;
+      });
+
+      // ---------------------------------------------------------------------
+      // 11. UI-STEUERUNG & RESET-MODAL
       // ---------------------------------------------------------------------
       function updateMonitoringUI(active) {
         if (active) {
-          el.toggleMonitorBtn.className = 'w-full py-4 px-5 rounded-2xl font-semibold text-base flex items-center justify-center gap-2.5 bg-rose-600 hover:bg-rose-500 active:scale-[0.98] text-white transition shadow-md shadow-rose-950/50';
+          el.toggleMonitorBtn.className = 'w-full py-4 px-5 rounded-2xl font-semibold text-base flex items-center justify-center gap-2.5 bg-rose-600 hover:bg-rose-500 active:scale-[0.98] text-white transition shadow-md shadow-rose-950/60';
           el.monitorBtnText.textContent = 'Überwachung stoppen';
           el.liveIndicatorDot.className = 'w-2.5 h-2.5 rounded-full bg-rose-500 animate-pulse';
           el.liveStatusLabel.textContent = 'Überwachung aktiv...';
           el.oledRecDot.className = 'w-2.5 h-2.5 rounded-full bg-rose-900 animate-pulse';
           el.oledStatusText.textContent = 'Überwachung aktiv';
         } else {
-          el.toggleMonitorBtn.className = 'w-full py-4 px-5 rounded-2xl font-semibold text-base flex items-center justify-center gap-2.5 bg-indigo-600 hover:bg-indigo-500 active:scale-[0.98] text-white transition shadow-md shadow-indigo-950/50';
+          el.toggleMonitorBtn.className = 'w-full py-4 px-5 rounded-2xl font-semibold text-base flex items-center justify-center gap-2.5 bg-indigo-600 hover:bg-indigo-500 active:scale-[0.98] text-white transition shadow-md shadow-indigo-950/60';
           el.monitorBtnText.textContent = 'Überwachung starten';
           el.liveIndicatorDot.className = 'w-2.5 h-2.5 rounded-full bg-slate-600';
           el.liveStatusLabel.textContent = 'Bereit zur Überwachung';
@@ -1161,42 +1859,51 @@
         }
       }
 
-      el.toggleMonitorBtn.addEventListener('click', () => {
-        if (state.isMonitoring) {
-          stopMonitoring();
-        } else {
-          startMonitoring();
+      function clearAllData(silent = false) {
+        state.events.forEach((e) => URL.revokeObjectURL(e.audioUrl));
+        state.events = [];
+        state.dataPoints = [];
+        state.maxIntensityOverall = 0;
+        if (!state.isMonitoring) {
+          state.sessionStartTs = null;
+          state.sessionEndTs = null;
+          el.kpiDuration.textContent = '00:00:00';
         }
-      });
-
-      // OLED-Nachtmodus
-      function updateOledClock() {
-        const now = new Date();
-        el.oledClock.textContent = `${pad2(now.getHours())}:${pad2(now.getMinutes())}`;
+        updateKPIs();
+        updateExportButtonState();
+        renderEventList();
+        resetZoom(true);
+        if (!silent) showToast('Messung vollständig zurückgesetzt', 'info');
       }
-      setInterval(updateOledClock, 1000);
-      updateOledClock();
 
-      el.oledModeBtn.addEventListener('click', () => {
-        el.oledOverlay.classList.remove('hidden');
-        el.oledOverlay.classList.add('flex');
+      el.toggleMonitorBtn.addEventListener('click', () => {
+        if (state.isMonitoring) stopMonitoring();
+        else startMonitoring();
       });
 
-      el.oledOverlay.addEventListener('click', () => {
-        el.oledOverlay.classList.add('hidden');
-        el.oledOverlay.classList.remove('flex');
-      });
-
-      // Demo-Daten
       el.demoBtn.addEventListener('click', loadDemoData);
+
+      el.clearEventsBtn.addEventListener('click', () => {
+        el.confirmModal.classList.remove('hidden');
+        el.confirmModal.classList.add('flex');
+      });
+      el.confirmCancelBtn.addEventListener('click', () => {
+        el.confirmModal.classList.add('hidden');
+        el.confirmModal.classList.remove('flex');
+      });
+      el.confirmOkBtn.addEventListener('click', () => {
+        el.confirmModal.classList.add('hidden');
+        el.confirmModal.classList.remove('flex');
+        clearAllData(false);
+      });
 
       // Einstellungen
       el.thresholdSlider.addEventListener('input', (e) => {
         state.threshold = Number(e.target.value);
-        el.thresholdValText.textContent = state.threshold;
+        el.thresholdValText.textContent = `${state.threshold} %`;
         el.thresholdBadgeVal.textContent = state.threshold;
         el.thresholdMarker.style.left = `${state.threshold}%`;
-        updateChart();
+        drawChart();
       });
 
       el.minDurationSlider.addEventListener('input', (e) => {
@@ -1219,25 +1926,12 @@
       el.autoDownloadToggle.addEventListener('change', (e) => {
         state.autoDownload = e.target.checked;
         if (state.autoDownload) {
-          showToast('Auto-Download aktiviert. Bitte erlaube ggf. mehrere Downloads im Browser.', 'warning');
+          showToast('Sofort-Download aktiviert', 'warning');
         }
       });
 
-      // Export & Reset
-      el.exportCsvBtn.addEventListener('click', exportCsv);
-      el.clearEventsBtn.addEventListener('click', () => {
-        state.events.forEach((e) => URL.revokeObjectURL(e.audioUrl));
-        state.events = [];
-        state.chartPoints = [];
-        state.maxIntensityOverall = 0;
-        if (!state.isMonitoring) {
-          el.kpiDuration.textContent = '00:00:00';
-        }
-        updateKPIs();
-        updateChart();
-        renderEventList();
-        showToast('Verlauf und Aufnahmen zurückgesetzt', 'info');
-      });
+      // Initiales Zeichnen
+      drawChart();
     })();
   </script>
 </body>
